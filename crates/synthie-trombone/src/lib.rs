@@ -21,8 +21,8 @@
 //!   velum.
 //! - **Phonemes:** an ARPAbet [`Phoneme`] set with articulations.
 //! - **Voices:** [`Preset`]s (deep, bright, child, elder, giant, critter,
-//!   robot, whisper) built from pitch, *vocal tract length*, tenseness,
-//!   jitter and intonation; tune your own with [`VoiceSettings`].
+//!   robot, whisper, android) built from pitch, *vocal tract length*,
+//!   tenseness, jitter and intonation; tune your own with [`VoiceSettings`].
 //! - **[`Talker`]** (`alloc`): tune once, then [`bake`](Talker::bake)
 //!   sentences into buffers for any audio engine, or stream them.
 //! - **Text-to-speech** (`alloc` feature): [`speech`] turns English text into
@@ -115,6 +115,12 @@ pub use voice::{SLOT_LIPS, SLOT_MAIN, Trombone};
 
 /// Rate at which the glottis runs; the tract runs at twice this.
 pub const INTERNAL_RATE: f32 = 48_000.0;
+
+/// Lowest output sample rate in Hz that [`Trombone`] and `Talker` accept.
+///
+/// Below this rate, the resampler computes too many internal samples for
+/// each output sample.
+pub const MIN_SAMPLE_RATE: f32 = 1_000.0;
 
 /// The README examples compile and run.
 #[cfg(doctest)]

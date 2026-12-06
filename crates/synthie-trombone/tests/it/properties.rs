@@ -2,7 +2,9 @@
 //! finite, and live MIDI never panics.
 
 use proptest::prelude::*;
-use synthie_trombone::{Constriction, MAX_CONSTRICTIONS, Phoneme, Trombone};
+use synthie_trombone::{
+    Articulation, Constriction, MAX_CONSTRICTIONS, MIN_SAMPLE_RATE, Phoneme, Trombone,
+};
 
 /// Samples rendered after each action.
 const BLOCK: usize = 256;
@@ -32,6 +34,8 @@ enum Action {
     Glide(f32),
     /// Move to a phoneme's articulation.
     Articulate(usize),
+    /// Move to an arbitrary articulation, with any `f32` in its fields.
+    Custom(Articulation),
 }
 
 /// Any `f32`, NaN and infinities included, or a value in a playable range.
@@ -57,7 +61,37 @@ fn action() -> impl Strategy<Value = Action> {
         value(0.0..3.0).prop_map(Action::Jitter),
         value(0.0..2.0).prop_map(Action::Glide),
         (0..Phoneme::ALL.len()).prop_map(Action::Articulate),
+        articulation().prop_map(Action::Custom),
     ]
+}
+
+/// Any constriction, NaN and infinities included.
+fn constriction() -> impl Strategy<Value = Option<Constriction>> {
+    proptest::option::of(
+        (value(0.0..50.0), value(-1.0..3.0)).prop_map(|(i, d)| Constriction::new(i, d)),
+    )
+}
+
+/// An articulation with any `f32` in its fields.
+fn articulation() -> impl Strategy<Value = Articulation> {
+    (
+        proptest::option::of((value(0.0..50.0), value(0.0..5.0))),
+        constriction(),
+        constriction(),
+        value(0.0..1.0),
+        any::<bool>(),
+        proptest::option::of(value(0.0..1.0)),
+    )
+        .prop_map(
+            |(tongue, constriction, lips, velum, voiced, tenseness)| Articulation {
+                tongue,
+                constriction,
+                lips,
+                velum,
+                voiced,
+                tenseness,
+            },
+        )
 }
 
 /// Apply `action` to `voice`.
@@ -76,15 +110,16 @@ fn apply(voice: &mut Trombone, action: &Action) {
         Action::Jitter(amount) => voice.set_jitter(amount),
         Action::Glide(speed) => voice.set_glide(speed),
         Action::Articulate(k) => voice.articulate_phoneme(Phoneme::ALL[k]),
+        Action::Custom(ref a) => voice.articulate(a),
     }
 }
 
 proptest! {
     /// No sequence of parameter changes, sane or not, makes the voice emit
-    /// NaN or infinity.
+    /// NaN or infinity, or gives the nose a negative diameter.
     #[test]
     fn output_stays_finite(
-        sample_rate in 8_000.0f32..192_000.0,
+        sample_rate in MIN_SAMPLE_RATE..192_000.0,
         actions in proptest::collection::vec(action(), 1..24),
     ) {
         let mut voice = Trombone::new(sample_rate);
@@ -93,6 +128,10 @@ proptest! {
             apply(&mut voice, action);
             voice.render(&mut buf);
             prop_assert!(buf.iter().all(|s| s.is_finite()), "after {action:?}");
+            prop_assert!(
+                voice.nose_diameters().iter().all(|d| *d >= 0.0),
+                "nose after {action:?}"
+            );
         }
     }
 }

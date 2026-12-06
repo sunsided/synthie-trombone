@@ -289,6 +289,36 @@ impl Tract {
         self.transients = [Transient::default(); MAX_TRANSIENTS];
     }
 
+    /// Returns the tract to the state of [`Tract::new`].
+    ///
+    /// The tract keeps its rate and its articulator speed. All other state,
+    /// the shape included, goes back to the start values.
+    #[cfg(feature = "alloc")]
+    pub(crate) fn reset_to_rest(&mut self) {
+        let fresh = Self {
+            transient_decay: self.transient_decay,
+            transient_life: self.transient_life,
+            damping: self.damping,
+            movement_speed: self.movement_speed,
+            ..Self::new()
+        };
+        *self = fresh;
+    }
+
+    /// Stops all turbulence noise now.
+    ///
+    /// The function frees released slots and sets the fricative envelope of
+    /// live slots to 0. Live constrictions stay, so their noise ramps up
+    /// again over 100 ms.
+    pub(crate) fn silence_turbulence(&mut self) {
+        for slot in &mut self.slots {
+            match slot {
+                Some(s) if s.alive => s.fricative = 0.0,
+                _ => *slot = None,
+            }
+        }
+    }
+
     /// Sets the tongue body position and height.
     ///
     /// The function clamps `index` to [`TONGUE_INDEX`] and `diameter` to [`TONGUE_DIAMETER`].

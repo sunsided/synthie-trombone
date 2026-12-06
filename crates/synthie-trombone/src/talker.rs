@@ -50,7 +50,8 @@ impl Talker {
     ///
     /// # Panics
     ///
-    /// Panics if `sample_rate` is not positive and finite.
+    /// Panics if `sample_rate` is not finite or is less than
+    /// [`MIN_SAMPLE_RATE`](crate::MIN_SAMPLE_RATE).
     #[must_use]
     pub fn new(sample_rate: f32, settings: impl Into<VoiceSettings>) -> Self {
         let mut voice = Trombone::new(sample_rate);
@@ -66,7 +67,13 @@ impl Talker {
     }
 
     /// A talker with one of the built-in voices.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `sample_rate` is not finite or is less than
+    /// [`MIN_SAMPLE_RATE`](crate::MIN_SAMPLE_RATE).
     #[must_use]
+    #[deprecated(note = "use Talker::new; Preset converts into VoiceSettings")]
     pub fn with_preset(sample_rate: f32, preset: Preset) -> Self {
         Self::new(sample_rate, preset)
     }
@@ -143,7 +150,8 @@ impl Talker {
     }
 
     /// Render `text` to a mono buffer at [`sample_rate`](Self::sample_rate),
-    /// from silence, including a short fade-out tail. Drops anything queued.
+    /// from silence and the rest shape of the tract, including a short
+    /// fade-out tail. Drops anything queued. Equal text gives equal audio.
     ///
     /// The level follows the voice (a whisper is quiet); see
     /// [`normalize`] for a uniform peak.
@@ -163,7 +171,7 @@ impl Talker {
     pub fn bake_utterance(&mut self, utterance: Utterance) -> Vec<f32> {
         self.queue.clear();
         self.speaker.stop(&mut self.voice);
-        self.voice.reset();
+        self.voice.reset_to_rest();
         let len = ((utterance.duration() + TAIL) * self.sample_rate()) as usize;
         let mut out = alloc::vec![0.0; len];
         self.speaker.speak(utterance);
@@ -185,6 +193,11 @@ pub fn normalize(samples: &mut [f32], peak: f32) {
 }
 
 /// Render `text` in one go: `bake(text, Preset::Bright, 44_100.0)`.
+///
+/// # Panics
+///
+/// Panics if `sample_rate` is not finite or is less than
+/// [`MIN_SAMPLE_RATE`](crate::MIN_SAMPLE_RATE).
 #[must_use]
 pub fn bake(text: &str, voice: impl Into<VoiceSettings>, sample_rate: f32) -> Vec<f32> {
     Talker::new(sample_rate, voice).bake(text)
@@ -226,7 +239,8 @@ mod tests {
         let mut t = Talker::new(16_000.0, Preset::Bright);
         let a = t.bake("Again.");
         let b = t.bake("Again.");
-        assert_eq!(a.len(), b.len());
+        assert_eq!(a, b);
+        assert_eq!(Talker::new(16_000.0, Preset::Bright).bake("Again."), a);
     }
 
     #[test]
