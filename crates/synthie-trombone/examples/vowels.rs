@@ -4,20 +4,14 @@
 //! cargo run -p synthie-trombone --example vowels --release
 //! ```
 
-#![allow(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
-)]
-
 #[path = "support/wav.rs"]
 mod wav;
 
 use synthie_trombone::{Phoneme, Trombone};
 
 fn main() -> std::io::Result<()> {
-    const SR: u32 = 48_000;
-    let mut voice = Trombone::new(SR as f32);
+    const SR: u16 = 48_000;
+    let mut voice = Trombone::new(f32::from(SR));
     voice.set_vibrato(0.008, 5.5);
     voice.note_on_midi(52.0);
 
@@ -31,7 +25,7 @@ fn main() -> std::io::Result<()> {
         (Phoneme::Uw, 52.0),
     ];
     let mut out = Vec::new();
-    let mut buf = vec![0.0f32; SR as usize * 7 / 10];
+    let mut buf = vec![0.0f32; usize::from(SR) * 7 / 10];
     for (vowel, note) in melody {
         println!("{vowel}");
         voice.articulate_phoneme(vowel);
@@ -43,7 +37,10 @@ fn main() -> std::io::Result<()> {
     voice.render(&mut buf);
     out.extend_from_slice(&buf);
 
-    wav::write("vowels.wav", SR, &out)?;
-    println!("wrote vowels.wav ({:.1} s)", out.len() as f32 / SR as f32);
+    wav::write("vowels.wav", u32::from(SR), &out)?;
+    println!(
+        "wrote vowels.wav ({:.1} s)",
+        wav::seconds(out.len(), u32::from(SR))
+    );
     Ok(())
 }

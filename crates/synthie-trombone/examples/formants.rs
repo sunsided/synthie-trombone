@@ -4,18 +4,23 @@
 //! cargo run -p synthie-trombone --example formants --release
 //! ```
 
-#![allow(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
-)]
-
 #[path = "support/lpc.rs"]
 mod lpc;
 
 use synthie_trombone::{Manner, Phoneme, Trombone};
 
+/// Sample rate of the analysis, in Hz.
 const SR: f32 = 16_000.0;
+
+/// Returns the number of samples in `seconds` at [`SR`].
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "callers pass short positive times, so the count fits in usize"
+)]
+fn samples(seconds: f32) -> usize {
+    (SR * seconds) as usize
+}
 
 fn main() {
     println!("       F1    F2    F3");
@@ -28,9 +33,9 @@ fn main() {
         t.set_vibrato(0.0, 0.0);
         t.articulate_phoneme(p);
         t.note_on();
-        let mut buf = vec![0.0; (SR * 0.6) as usize];
+        let mut buf = vec![0.0; samples(0.6)];
         t.render(&mut buf);
-        let mut x = vec![0.0; (SR * 0.5) as usize];
+        let mut x = vec![0.0; samples(0.5)];
         t.render(&mut x);
         let f = lpc::formants(&x, SR, 4000.0);
         print!("{:<5}", p.symbol());

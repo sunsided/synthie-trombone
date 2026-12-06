@@ -1,8 +1,3 @@
-#![allow(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
-)]
 //! LPC formant estimation (autocorrelation + Levinson–Durbin), for the
 //! tuning example and the vowel tests.
 
@@ -10,6 +5,10 @@ use std::f32::consts::PI;
 
 /// LPC coefficients `a[0..=order]` (`a[0] = 1`) of a pre-emphasised,
 /// Hamming-windowed signal.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "sample indices are far below 2^53, so they are exact in f64"
+)]
 pub fn lpc(x: &[f32], order: usize) -> Vec<f64> {
     let x: Vec<f64> = x
         .windows(2)
@@ -40,6 +39,12 @@ pub fn lpc(x: &[f32], order: usize) -> Vec<f64> {
 }
 
 /// Peaks of the LPC envelope `1/|A(e^jw)|²` below `max_hz`.
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "sr and max_hz are positive audio rates, so the bin counts and indices are small"
+)]
 pub fn formants(x: &[f32], sr: f32, max_hz: f32) -> Vec<f32> {
     let a = lpc(x, 2 + (sr / 1000.0) as usize);
     let env: Vec<(f32, f64)> = (5..(max_hz / 5.0) as usize)
