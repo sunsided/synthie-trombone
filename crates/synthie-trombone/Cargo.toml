@@ -1,6 +1,6 @@
 [package]
 name                 = "synthie-trombone"
-version.workspace    = true
+version              = "0.2.0"
 edition.workspace    = true
 authors              = [
     "Markus Mayer <widemeadows@gmail.com>",
