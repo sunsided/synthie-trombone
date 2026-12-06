@@ -444,13 +444,22 @@ mod tests {
 
     #[test]
     fn f0_does_not_depend_on_tract_size() {
-        for size in SIZES {
+        let measure = |size| {
             let mut t = sized_voice(size);
             t.note_on();
             render(&mut t, 0.5);
-            let f = f0(&render(&mut t, 0.5), 48_000.0);
-            std::println!("{size:?}: F0 {f:.3} Hz");
+            f0(&render(&mut t, 0.5), 48_000.0)
+        };
+        let native = measure(SIZES[0]);
+        for size in SIZES {
+            let f = measure(size);
+            std::println!("{size:?}: F0 {f:.3} Hz, native {native:.3} Hz");
+            // The estimator's own bias is about 0.1 Hz; the tract must not add to it.
             assert!((f - 110.0).abs() < 0.5, "{size:?}: F0 {f}");
+            assert!(
+                (f - native).abs() < 0.05,
+                "{size:?}: F0 {f}, native {native}"
+            );
         }
     }
 
@@ -459,6 +468,7 @@ mod tests {
         let reference = |size| {
             let mut t = sized_voice(size);
             t.set_vibrato(0.02, 5.0);
+            // The natural amount (the default); 0 is steady, 2 and more shaky.
             t.set_jitter(1.0);
             t.note_on();
             render(&mut t, 0.5);
