@@ -106,8 +106,9 @@ jobs:
         with:
           toolchain: '1.88'
 
+      # Every feature but `midi`, which needs synthie's newer Rust (1.95).
       - name: Check the library on its MSRV
-        run: cargo check -p synthie-trombone --all-features --locked
+        run: cargo check -p synthie-trombone --features std,alloc,serde,libm --locked
 
   web:
     name: Web app (svelte-check, build)

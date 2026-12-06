@@ -25,7 +25,7 @@ alloc   = []
 ## `Serialize`/`Deserialize` for `VoiceSettings`, `Preset` and `Prosody`.
 serde   = ["dep:serde"]
 ## Play a `Trombone` live from a MIDI controller (`midi::MidiPlayer`), with
-## messages read by `synthie`.
+## messages read by `synthie`. Needs Rust 1.95, above the crate's MSRV.
 midi    = ["alloc", "dep:synthie"]
 
 [dependencies]
