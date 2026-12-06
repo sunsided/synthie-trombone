@@ -14,6 +14,7 @@ path = [
   "crates/synthie-trombone/src/glottis.rs",
   "crates/synthie-trombone/src/tract.rs",
   "crates/synthie-trombone/src/voice.rs",
+  "crates/synthie-trombone/src/voice/**",
 ]
 precedence = "override"
 SPDX-FileCopyrightText = ["2017 Neil Thapen", "2026 Markus Mayer"]
