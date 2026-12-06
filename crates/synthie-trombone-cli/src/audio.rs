@@ -196,7 +196,12 @@ impl Engine {
                 let Some(message) = MidiMessage::parse(&bytes) else {
                     return;
                 };
-                if matches!(message, MidiMessage::NoteOn { .. }) {
+                // Releases too: a key or pad coming up reshapes or silences the voice,
+                // which would fight the speaker for it.
+                if matches!(
+                    message,
+                    MidiMessage::NoteOn { .. } | MidiMessage::NoteOff { .. }
+                ) {
                     self.stop_speaking();
                 }
                 self.midi.play(&mut self.voice, message);
