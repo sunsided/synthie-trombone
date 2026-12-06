@@ -1,6 +1,6 @@
 [package]
 name                 = "synthie-trombone-cli"
-version              = "0.2.1"
+version              = "0.2.2"
 edition.workspace    = true
 authors.workspace    = true
 description          = "Pink Trombone in the terminal: play a vocal tract with keyboard and mouse, or type text and hear it spoken"
@@ -27,7 +27,7 @@ crossterm         = { workspace = true }
 midir             = { workspace = true }
 ratatui           = { workspace = true }
 synthie           = { workspace = true }
-synthie-trombone  = { path = "../synthie-trombone", version = "0.3.0", features = ["midi"] }
+synthie-trombone  = { path = "../synthie-trombone", version = "0.4.0", features = ["midi"] }
 synthie-ui        = { workspace = true }
 
 [lints]

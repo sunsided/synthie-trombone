@@ -2172,7 +2172,7 @@ checksum = "11b862753df7847eb9c02cf676c46848cde6941d881c2737860cea65031b4a5f"
 
 [[package]]
 name = "synthie-trombone"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "criterion",
  "libm",
@@ -2183,7 +2183,7 @@ dependencies = [
 
 [[package]]
 name = "synthie-trombone-cli"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "clap",
