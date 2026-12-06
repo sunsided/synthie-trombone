@@ -22,9 +22,15 @@ pub(crate) struct Glottis {
     pub always_voice: bool,
     /// Large, slow random pitch drift (the original's "auto wobble").
     pub wobble: bool,
+    /// Target tenseness, from 0 (breathy) to 1 (pressed).
+    ///
+    /// Values above 1 are possible. The aspiration noise clamps the value to 0..=1.
     pub target_tenseness: f32,
+    /// Target pitch in Hz. The glide moves the pitch to this value.
     pub target_frequency: f32,
+    /// Vibrato depth as a fraction of the pitch. `0.005` is ±0.5 %.
     pub vibrato_amount: f32,
+    /// Vibrato rate in Hz.
     pub vibrato_frequency: f32,
     /// Glissando speed: relative pitch change per 512-sample block.
     pub glide: f32,
@@ -35,34 +41,62 @@ pub(crate) struct Glottis {
     /// Voicing offset rate, intensity per second.
     pub release: f32,
 
+    /// Voicing intensity, from 0 (silent) to 1 (full voice).
+    ///
+    /// [`Glottis::update_block`] moves it with [`Glottis::attack`] and [`Glottis::release`].
     pub intensity: f32,
+    /// Pulse loudness: the fourth root of the tenseness. Each new pulse sets it.
     pub loudness: f32,
+    /// Pitch in Hz after the glide and before the vibrato.
     smooth_frequency: f32,
+    /// Pitch in Hz at the start of the current block.
     old_frequency: f32,
+    /// Pitch in Hz at the end of the current block. Pulses interpolate to it.
     new_frequency: f32,
+    /// Tenseness at the start of the current block.
     old_tenseness: f32,
+    /// Tenseness at the end of the current block. Pulses interpolate to it.
     new_tenseness: f32,
 
+    /// Time in seconds since the current pulse started.
     time_in_waveform: f32,
+    /// Length of the current pulse in seconds: 1 / pitch.
     waveform_length: f32,
+    /// Time in seconds since the start or the last reset.
+    ///
+    /// The simplex noise uses it as its position.
     total_time: f64,
 
+    /// Band-pass filter (500 Hz, Q 0.5) that makes breath noise from white noise.
     aspiration: BandPass,
     /// Seconds per sample at the current internal rate.
     dt: f32,
+    /// Sample rate in Hz that the folds run at. The default is [`INTERNAL_RATE`].
     rate: f32,
 
     // LF waveform shape for the current pulse.
+    /// Growth rate of the exponential in the open phase.
     alpha: f32,
+    /// Amplitude of the open phase. It makes the excitation peak equal to -1.
     e0: f32,
+    /// Decay rate of the return phase: 1 / Ta.
     epsilon: f32,
+    /// The return phase exponential at the pulse end: e^(-epsilon·(1 - te)).
+    ///
+    /// The return phase subtracts it, so the pulse ends at zero.
     shift: f32,
+    /// Scale of the return phase: 1 - [`Glottis::shift`].
     delta: f32,
+    /// Time of the main excitation, as a fraction of the pulse length.
     te: f32,
+    /// Angular frequency of the open phase: π / Tp, per pulse length.
     omega: f32,
 }
 
 impl Glottis {
+    /// Makes silent folds at [`INTERNAL_RATE`] with the defaults of the original.
+    ///
+    /// The pitch is 140 Hz and the tenseness is 0.6.
     pub(crate) fn new() -> Self {
         let mut g = Self {
             voiced: false,
@@ -101,6 +135,10 @@ impl Glottis {
         g
     }
 
+    /// Clears the voice state to the start values.
+    ///
+    /// Keeps the control fields (gate, targets, vibrato, glide, envelope rates,
+    /// jitter) and the sample rate.
     pub(crate) fn reset(&mut self) {
         let keep = (
             self.voiced,
@@ -214,9 +252,16 @@ impl Glottis {
         self.new_tenseness = tense;
     }
 
+    /// Returns the relative pitch offset at time `t` in seconds.
+    ///
+    /// The offset is the sine vibrato plus simplex jitter, plus the wobble if it is on.
     fn vibrato(&self, t: f64, simplex: &Simplex) -> f32 {
         let cycles = t * f64::from(self.vibrato_frequency);
-        #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+        #[expect(
+            clippy::cast_precision_loss,
+            clippy::cast_possible_truncation,
+            reason = "the floor is far below 2^53, so it is exact in f64; the phase is in 0..1, so f32 is enough"
+        )]
         let phase = (cycles - floor_i64(cycles) as f64) as f32;
         let mut v = self.vibrato_amount * sin(2.0 * PI * phase);
         v += self.jitter * 0.02 * simplex.sample(t * 4.07);
@@ -268,6 +313,9 @@ impl Glottis {
         self.omega = omega;
     }
 
+    /// Returns the LF pulse value at `t`, scaled by intensity and loudness.
+    ///
+    /// `t` is the position in the pulse, from 0 to 1.
     fn lf_waveform(&self, t: f32) -> f32 {
         let out = if t > self.te {
             (-exp(-self.epsilon * (t - self.te)) + self.shift) / self.delta

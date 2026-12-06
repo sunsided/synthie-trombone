@@ -145,6 +145,10 @@ impl Preset {
 
     /// The preset's settings.
     #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one lookup table; splitting it would scatter the entries"
+    )]
     pub const fn settings(self) -> VoiceSettings {
         let base = VoiceSettings {
             pitch: 105.0,
