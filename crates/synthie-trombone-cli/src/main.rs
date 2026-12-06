@@ -3,6 +3,7 @@
 
 mod app;
 mod audio;
+mod midi;
 mod sing;
 mod ui;
 
@@ -55,6 +56,7 @@ fn tui() -> Result<()> {
 
     let (stream, link) = audio::start()?;
     let _stream = stream;
+    let midi = midi::connect(&link.cmd);
 
     enable_raw_mode()?;
     let mut stdout = io::stdout();
@@ -77,6 +79,9 @@ fn tui() -> Result<()> {
 
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
     let mut app = app::App::new(link, release);
+    if !midi.port_names.is_empty() {
+        app.status = format!("MIDI: {} · {}", midi.port_names.join(", "), app.status);
+    }
     let result = run(&mut terminal, &mut app);
 
     if release {

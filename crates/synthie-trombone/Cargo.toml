@@ -24,10 +24,14 @@ libm    = ["dep:libm"]
 alloc   = []
 ## `Serialize`/`Deserialize` for `VoiceSettings`, `Preset` and `Prosody`.
 serde   = ["dep:serde"]
+## Play a `Trombone` live from a MIDI controller (`midi::MidiPlayer`), with
+## messages read by `synthie`. Needs Rust 1.95, above the crate's MSRV.
+midi    = ["alloc", "dep:synthie"]
 
 [dependencies]
 libm  = { workspace = true, optional = true }
 serde = { version = "1", default-features = false, features = ["derive"], optional = true }
+synthie = { workspace = true, optional = true }
 
 [[example]]
 name = "vowels"

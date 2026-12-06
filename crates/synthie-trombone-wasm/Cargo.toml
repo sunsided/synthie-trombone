@@ -13,7 +13,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 synthie          = { workspace = true }
-synthie-trombone = { path = "../synthie-trombone" }
+synthie-trombone = { path = "../synthie-trombone", features = ["midi"] }
 wasm-bindgen     = "0.2"
 
 [lints]

@@ -85,6 +85,7 @@ class TromboneProcessor extends AudioWorkletProcessor {
 						durations: Array.from(e.durations())
 					});
 					break;
+				case 'midi': e.midi(msg.data); break;
 				case 'stop': e.stopSpeaking(); e.noteOff(); break;
 			}
 		} catch (err) {

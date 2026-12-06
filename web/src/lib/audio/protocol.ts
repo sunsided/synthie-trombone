@@ -19,6 +19,8 @@ export type ToWorklet =
 	| { type: 'preset'; name: string }
 	| { type: 'setting'; key: Setting; value: number }
 	| { type: 'speak'; text: string; pitch: number }
+	/** One raw message from a MIDI controller. */
+	| { type: 'midi'; data: Uint8Array }
 	| { type: 'stop' };
 
 /** `[pitch, tractLength, tenseness, expressiveness, rate, vibrato, jitter, nasality]` */

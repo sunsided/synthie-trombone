@@ -23,6 +23,9 @@ release. This crate keeps that model and adds:
 - **Text to speech** (`alloc`): English spelling rules plus an exceptions
   dictionary, ARPAbet in `[brackets]`, numbers, stress, coarticulation,
   declining intonation, falls at `.` and rises at `?`.
+- **MIDI controllers** (`midi`): `midi::MidiPlayer` plays a voice live
+  from keys, pads, knobs, pedal and bend, laid out for the Akai MPK mini.
+  Needs Rust 1.95; the rest of the crate builds on 1.88.
 - **`no_std`:** `default-features = false, features = ["libm"]` (add
   `alloc` for speech).
 
