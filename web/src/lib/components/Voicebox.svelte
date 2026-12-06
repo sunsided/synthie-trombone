@@ -13,7 +13,7 @@
 	let pad: HTMLDivElement;
 	let pointer = $state<{ x: number; y: number } | null>(null);
 
-	/** Lowest note on the pad: a fifth below the voice's speaking pitch, on a C or F. */
+	/** Lowest note on the pad: an octave below the voice's speaking pitch. */
 	let low = $derived(voice.baseNote - 12);
 	let keys = $derived(
 		Array.from({ length: SPAN + 1 }, (_, k) => {
