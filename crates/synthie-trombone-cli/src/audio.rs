@@ -38,6 +38,8 @@ pub enum Cmd {
     Drone(bool),
     /// Sets the reverb wet mix, from 0 (dry) to 1 (wet).
     Reverb(f32),
+    /// Sets the tract size: `(length, larynx, lips)`. The tract glides there.
+    Size(f32, f32, f32),
     /// Applies a voice preset. The preset tenseness becomes the instrument tenseness.
     Voice(VoiceSettings),
     /// Starts to speak an utterance. The old utterance goes back to the UI to be freed.
@@ -220,6 +222,12 @@ impl Engine {
             Cmd::Wobble(w) => p.set_wobble(w),
             Cmd::Drone(on) => p.set_drone(on),
             Cmd::Reverb(mix) => p.set_reverb(mix),
+            Cmd::Size(length, larynx, lips) => {
+                let v = p.voice_mut();
+                v.set_tract_length(length);
+                v.set_larynx(larynx);
+                v.set_lips(lips);
+            }
             Cmd::Voice(settings) => p.set_voice(&settings),
             Cmd::Speak(u) => {
                 let old = p.speak(u);

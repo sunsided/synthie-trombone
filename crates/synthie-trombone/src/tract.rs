@@ -5,9 +5,12 @@
 //! The waveguide runs at twice [`INTERNAL_RATE`].
 //! Everything here is fixed-size: no allocation, ever.
 
+mod warp;
+
 use crate::INTERNAL_RATE;
 use crate::math::{cos, lerp, move_towards, powf};
 use core::f32::consts::PI;
+pub(crate) use warp::Warp;
 
 /// Cells in the oral tract, glottis (0) to lips (`N - 1`).
 pub const N: usize = 44;
@@ -179,6 +182,12 @@ pub(crate) struct Tract {
     damping: f32,
     /// Last closed cell (diameter 0 or less) at the previous block. `None` if the tract was open.
     last_obstruction: Option<usize>,
+    /// Larynx height and lip protrusion: maps native positions to cells.
+    warp: Warp,
+    /// Cell where the nasal tract branches off: [`NOSE_START`] after the warp.
+    ///
+    /// From 1 to `N - 2`, so that both neighbours exist.
+    velum_cell: usize,
 }
 
 impl Tract {
@@ -223,6 +232,8 @@ impl Tract {
             transient_life: (0.2 * TRACT_RATE) as u32,
             damping: DAMPING,
             last_obstruction: None,
+            warp: Warp::default(),
+            velum_cell: NOSE_START,
         };
 
         t.init_nose();
@@ -274,6 +285,22 @@ impl Tract {
         self.damping = powf(DAMPING, TRACT_RATE / tract_rate);
     }
 
+    /// Sets larynx height and lip protrusion.
+    ///
+    /// The shape follows at the next block. The caller also scales the rate
+    /// by [`Warp::scale`].
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss,
+        reason = "the velum cell is a small positive position, clamped to the tract"
+    )]
+    pub(crate) fn set_warp(&mut self, warp: Warp) {
+        self.warp = warp;
+        let cell = (warp.to_cell(NOSE_START as f32) + 0.5) as usize;
+        self.velum_cell = cell.clamp(1, N - 2);
+    }
+
     /// Silence the waveguides without touching the articulation.
     pub(crate) fn reset_waves(&mut self) {
         self.right = [0.0; N];
@@ -300,6 +327,8 @@ impl Tract {
             transient_life: self.transient_life,
             damping: self.damping,
             movement_speed: self.movement_speed,
+            warp: self.warp,
+            velum_cell: self.velum_cell,
             ..Self::new()
         };
         *self = fresh;
@@ -415,6 +444,43 @@ impl Tract {
 
     /// Target shape: tongue rest shape, then every live constriction carved
     /// in with a raised-cosine shoulder.
+    fn compute_targets(&mut self) {
+        self.shape_rest();
+        let slots = self.slots;
+        for s in slots.iter().flatten().filter(|s| s.alive) {
+            self.carve(s.c);
+        }
+    }
+
+    /// Sets the target to the rest shape, warped onto the cells.
+    ///
+    /// The rest shape is smooth, so linear interpolation between native
+    /// cells is enough.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss,
+        reason = "i is less than N = 44 and x is clamped to 0..N - 1, so all casts are exact"
+    )]
+    fn shape_rest(&mut self) {
+        let native: [f32; N] = core::array::from_fn(|i| self.rest_diameter(i));
+        if self.warp.is_neutral() {
+            self.target = native;
+            return;
+        }
+
+        for (i, target) in self.target.iter_mut().enumerate() {
+            let x = self.warp.to_native(i as f32).clamp(0.0, (N - 1) as f32);
+            let k = x as usize;
+            let next = native[(k + 1).min(N - 1)];
+            *target = lerp(native[k], next, x - k as f32);
+        }
+    }
+
+    /// Carves constriction `c` into the target.
+    ///
+    /// The shoulder width comes from the native position. The centre is the
+    /// warped cell position, so closures stay closed under any warp.
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
@@ -422,42 +488,39 @@ impl Tract {
         clippy::cast_sign_loss,
         reason = "index is in 2..44 and j is in 0..44 (both checked before use), so all casts are exact"
     )]
-    fn compute_targets(&mut self) {
-        for i in 0..N {
-            self.target[i] = self.rest_diameter(i);
+    fn carve(&mut self, c: Constriction) {
+        let d = (c.diameter - 0.3).max(0.0);
+        if !(2.0..N as f32).contains(&c.index) || d >= 3.0 {
+            return;
         }
-        for s in self.slots.iter().flatten().filter(|s| s.alive) {
-            let index = s.c.index;
-            let d = (s.c.diameter - 0.3).max(0.0);
-            if !(2.0..N as f32).contains(&index) || d >= 3.0 {
+
+        let width = if c.index < 25.0 {
+            10.0
+        } else if c.index >= TIP_START as f32 {
+            5.0
+        } else {
+            10.0 - 5.0 * (c.index - 25.0) / (TIP_START as f32 - 25.0)
+        };
+        let index = self.warp.to_cell(c.index);
+        let centre = (index + 0.5) as i32;
+        let reach = width as i32 + 2;
+        for k in -reach..=reach {
+            let j = centre + k;
+            if !(0..N as i32).contains(&j) {
                 continue;
             }
-            let width = if index < 25.0 {
-                10.0
-            } else if index >= TIP_START as f32 {
-                5.0
+
+            let j = j as usize;
+            let rel = (j as f32 - index).abs() - 0.5;
+            let shrink = if rel <= 0.0 {
+                0.0
+            } else if rel > width {
+                1.0
             } else {
-                10.0 - 5.0 * (index - 25.0) / (TIP_START as f32 - 25.0)
+                0.5 * (1.0 - cos(PI * rel / width))
             };
-            let centre = (index + 0.5) as i32;
-            let reach = width as i32 + 2;
-            for k in -reach..=reach {
-                let j = centre + k;
-                if !(0..N as i32).contains(&j) {
-                    continue;
-                }
-                let j = j as usize;
-                let rel = (j as f32 - index).abs() - 0.5;
-                let shrink = if rel <= 0.0 {
-                    0.0
-                } else if rel > width {
-                    1.0
-                } else {
-                    0.5 * (1.0 - cos(PI * rel / width))
-                };
-                if d < self.target[j] {
-                    self.target[j] = d + (self.target[j] - d) * shrink;
-                }
+            if d < self.target[j] {
+                self.target[j] = d + (self.target[j] - d) * shrink;
             }
         }
     }
@@ -578,8 +641,8 @@ impl Tract {
         self.reflection_right = self.new_reflection_right;
         self.reflection_nose = self.new_reflection_nose;
         let velum = self.nose_diameter[0] * self.nose_diameter[0];
-        let a0 = a[NOSE_START];
-        let a1 = a[NOSE_START + 1];
+        let a0 = a[self.velum_cell];
+        let a1 = a[self.velum_cell + 1];
         let sum = a0 + a1 + velum;
         if sum.abs() > 1e-6 {
             self.new_reflection_left = (2.0 * a0 - sum) / sum;
@@ -610,7 +673,8 @@ impl Tract {
             if let Some(s) = self.slots[k]
                 && s.fricative > 0.0
             {
-                self.add_turbulence(0.66 * frication * s.fricative, s.c.index, s.c.diameter);
+                let index = self.warp.to_cell(s.c.index);
+                self.add_turbulence(0.66 * frication * s.fricative, index, s.c.diameter);
             }
         }
 
@@ -625,7 +689,7 @@ impl Tract {
         }
 
         // Three-way junction at the velum.
-        let i = NOSE_START;
+        let i = self.velum_cell;
         let r = lerp(self.reflection_left, self.new_reflection_left, lambda);
         self.junction_left[i] =
             r * self.right[i - 1] + (1.0 + r) * (self.nose_left[0] + self.left[i]);

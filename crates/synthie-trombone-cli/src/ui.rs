@@ -29,7 +29,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let [header, tract, mid, speech, footer] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(12),
-        Constraint::Length(10),
+        Constraint::Length(11),
         Constraint::Length(4),
         Constraint::Length(3),
     ])
@@ -257,6 +257,19 @@ fn row<'a>(label: &'a str, bar: Vec<Span<'a>>, value: impl std::fmt::Display) ->
     Line::from(spans)
 }
 
+/// Builds the tract size line: throat length, larynx height, lip protrusion.
+fn size_line(app: &App) -> Line<'static> {
+    let s = &app.settings;
+    Line::from(vec![
+        Span::styled(" throat ", fg(DIM)),
+        Span::styled(format!("{:.2}", s.tract_length), fg(FG)),
+        Span::styled("  larynx ", fg(DIM)),
+        Span::styled(format!("{:+.1}", s.larynx), fg(FG)),
+        Span::styled("  lips ", fg(DIM)),
+        Span::styled(format!("{:.1}", s.lips), fg(FG)),
+    ])
+}
+
 /// Draws the glottis panel: the note, the voice meters and the switches.
 fn draw_glottis(frame: &mut Frame, area: Rect, app: &App) {
     let s = &app.snap;
@@ -302,6 +315,7 @@ fn draw_glottis(frame: &mut Frame, area: Rect, app: &App) {
             meter(app.vibrato / 0.05, w),
             format!("{:.3}", app.vibrato),
         ),
+        size_line(app),
         row(
             "reverb",
             meter(app.reverb / 0.4, w),
@@ -433,6 +447,9 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
                 ("m", "wobble"),
                 ("r", "reverb"),
                 (", .", "speech rate"),
+                ("{ }", "throat"),
+                ("< >", "larynx"),
+                ("( )", "lips"),
                 ("c", "clear"),
             ]);
             vec![l, Line::from(v), settings]

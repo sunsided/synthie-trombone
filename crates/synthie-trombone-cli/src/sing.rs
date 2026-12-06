@@ -55,6 +55,12 @@ pub struct SingArgs {
     /// Throat length relative to the native tract (overrides the preset).
     #[arg(long)]
     pub tract: Option<f32>,
+    /// Larynx height, -1 (raised) to 1 (lowered); lowering darkens the voice.
+    #[arg(long, allow_hyphen_values = true)]
+    pub larynx: Option<f32>,
+    /// Lip protrusion, 0 (neutral) to 1 (pushed forward about 1 cm).
+    #[arg(long)]
+    pub lips: Option<f32>,
     /// Glottal tenseness, 0..1 (overrides the preset).
     #[arg(long)]
     pub tenseness: Option<f32>,
@@ -285,7 +291,8 @@ fn print_syllables(notes: &[sing::SungNote], transpose: f32) {
     }
 }
 
-/// Returns the voice of `--voice`, with `--tract` and `--tenseness` applied.
+/// Returns the voice of `--voice`, with `--tract`, `--larynx`, `--lips` and
+/// `--tenseness` applied.
 ///
 /// # Errors
 ///
@@ -302,6 +309,14 @@ fn voice_settings(args: &SingArgs) -> Result<VoiceSettings> {
     let mut settings = preset.settings();
     if let Some(t) = args.tract {
         settings.tract_length = t;
+    }
+
+    if let Some(l) = args.larynx {
+        settings.larynx = l;
+    }
+
+    if let Some(l) = args.lips {
+        settings.lips = l;
     }
 
     if let Some(t) = args.tenseness {

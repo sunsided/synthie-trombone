@@ -60,18 +60,29 @@ impl BandPass {
     ///
     /// `sample_rate` is in Hz. The state starts at zero.
     pub(crate) fn new(f0: f32, q: f32, sample_rate: f32) -> Self {
-        let w0 = 2.0 * PI * f0 / sample_rate;
-        let alpha = sin(w0) / (2.0 * q);
-        let a0 = 1.0 + alpha;
-        Self {
-            b0: alpha / a0,
-            a1: -2.0 * cos(w0) / a0,
-            a2: (1.0 - alpha) / a0,
+        let mut filter = Self {
+            b0: 0.0,
+            a1: 0.0,
+            a2: 0.0,
             x1: 0.0,
             x2: 0.0,
             y1: 0.0,
             y2: 0.0,
-        }
+        };
+        filter.tune(f0, q, sample_rate);
+        filter
+    }
+
+    /// Sets the coefficients for center frequency `f0` and quality `q` at
+    /// `sample_rate`, all in Hz. The state stays, so a running signal does
+    /// not click.
+    pub(crate) fn tune(&mut self, f0: f32, q: f32, sample_rate: f32) {
+        let w0 = 2.0 * PI * f0 / sample_rate;
+        let alpha = sin(w0) / (2.0 * q);
+        let a0 = 1.0 + alpha;
+        self.b0 = alpha / a0;
+        self.a1 = -2.0 * cos(w0) / a0;
+        self.a2 = (1.0 - alpha) / a0;
     }
 
     /// Filters one input sample and returns one output sample.

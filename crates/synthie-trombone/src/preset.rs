@@ -18,6 +18,13 @@ pub struct VoiceSettings {
     /// 17 cm); shorter raises every formant and sounds like a smaller
     /// speaker (`0.86` bright, `0.72` child). `0.5‥1.6`.
     pub tract_length: f32,
+    /// Larynx height: `-1` raised (shorter pharynx, about -1.2 cm), `0`
+    /// neutral, `1` lowered (longer pharynx, about +1.2 cm). Lowering darkens
+    /// the voice.
+    pub larynx: f32,
+    /// Lip protrusion: `0` neutral, `1` pushed forward by about 1 cm. Lowers
+    /// the formants, most of all for rounded vowels.
+    pub lips: f32,
     /// Glottal tenseness: `0` whisper, `0.4` breathy, `0.65` modal, `0.9`
     /// pressed.
     pub tenseness: f32,
@@ -46,6 +53,8 @@ impl VoiceSettings {
     /// set per segment while speaking).
     pub fn apply(&self, voice: &mut Trombone) {
         voice.set_tract_length(self.tract_length);
+        voice.set_larynx(self.larynx);
+        voice.set_lips(self.lips);
         voice.set_tenseness(self.tenseness);
         voice.set_vibrato(self.vibrato, self.vibrato_rate);
         voice.set_jitter(self.jitter);
@@ -153,6 +162,8 @@ impl Preset {
         let base = VoiceSettings {
             pitch: 105.0,
             tract_length: 1.0,
+            larynx: 0.0,
+            lips: 0.0,
             tenseness: 0.65,
             expressiveness: 0.5,
             rate: 1.0,
@@ -194,6 +205,7 @@ impl Preset {
                 vibrato_rate: 5.0,
                 jitter: 2.5,
                 nasality: 0.1,
+                ..base
             },
             Preset::Giant => VoiceSettings {
                 pitch: 62.0,
@@ -216,6 +228,7 @@ impl Preset {
                 vibrato_rate: 7.5,
                 jitter: 1.5,
                 nasality: 0.15,
+                ..base
             },
             Preset::Robot => VoiceSettings {
                 pitch: 95.0,
@@ -238,6 +251,7 @@ impl Preset {
                 vibrato_rate: 0.0,
                 jitter: 0.0,
                 nasality: 0.06,
+                ..base
             },
             Preset::Whisper => VoiceSettings {
                 pitch: 140.0,

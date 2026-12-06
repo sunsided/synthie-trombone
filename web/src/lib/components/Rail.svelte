@@ -196,6 +196,28 @@
 			/>
 		</label>
 		<label>
+			<span>Larynx <output>{s.larynx.toFixed(2)}</output></span>
+			<input
+				type="range"
+				min="-1"
+				max="1"
+				step="0.01"
+				value={s.larynx}
+				oninput={(e) => voice.setSetting('larynx', e.currentTarget.valueAsNumber)}
+			/>
+		</label>
+		<label>
+			<span>Lips forward <output>{s.lips.toFixed(2)}</output></span>
+			<input
+				type="range"
+				min="0"
+				max="1"
+				step="0.01"
+				value={s.lips}
+				oninput={(e) => voice.setSetting('lips', e.currentTarget.valueAsNumber)}
+			/>
+		</label>
+		<label>
 			<span>Tenseness <output>{s.tenseness.toFixed(2)}</output></span>
 			<input
 				type="range"

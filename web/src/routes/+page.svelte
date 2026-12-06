@@ -4,6 +4,7 @@
 	import Tract from '#lib/components/Tract.svelte';
 	import Voicebox from '#lib/components/Voicebox.svelte';
 	import { Voice } from '#lib/audio/voice.svelte.ts';
+	import type { Setting } from '#lib/audio/protocol.ts';
 
 	const voice = new Voice();
 
@@ -63,6 +64,15 @@
 		'KeyA', 'KeyW', 'KeyS', 'KeyE', 'KeyD', 'KeyF', 'KeyT', 'KeyG', 'KeyY',
 		'KeyH', 'KeyU', 'KeyJ', 'KeyK', 'KeyO', 'KeyL', 'KeyP', 'Semicolon'
 	];
+	// Tract size keys, as in the terminal app: setting, step, lowest, highest.
+	const SIZE_KEYS: Record<string, [Setting, number, number, number]> = {
+		'{': ['tractLength', -0.05, 0.5, 1.6],
+		'}': ['tractLength', 0.05, 0.5, 1.6],
+		'<': ['larynx', -0.1, -1, 1],
+		'>': ['larynx', 0.1, -1, 1],
+		'(': ['lips', -0.1, 0, 1],
+		')': ['lips', 0.1, 0, 1]
+	};
 	let octaveShift = $state(0);
 	let held = $state<string | null>(null);
 
@@ -82,6 +92,11 @@
 			octaveShift = Math.max(-2, octaveShift - 1);
 		} else if (key === 'x') {
 			octaveShift = Math.min(2, octaveShift + 1);
+		} else if (e.key in SIZE_KEYS && voice.settings) {
+			e.preventDefault();
+			const [setting, step, lo, hi] = SIZE_KEYS[e.key];
+			const value = Math.round((voice.settings[setting] + step) * 100) / 100;
+			voice.setSetting(setting, Math.min(hi, Math.max(lo, value)));
 		} else if (key === ' ') {
 			e.preventDefault();
 			drone = false;
@@ -149,7 +164,8 @@
 		<footer>
 			<p>
 				Keys <kbd>a</kbd>–<kbd>;</kbd> play notes, <kbd>z</kbd>/<kbd>x</kbd> shift the octave,
-				<kbd>Space</kbd> silences.
+				<kbd>&lbrace;</kbd>/<kbd>&rbrace;</kbd> throat length, <kbd>&lt;</kbd>/<kbd>&gt;</kbd> larynx,
+				<kbd>(</kbd>/<kbd>)</kbd> lips, <kbd>Space</kbd> silences.
 			</p>
 			{#if voice.midiInputs.length}
 				<p>
