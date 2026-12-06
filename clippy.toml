@@ -1,1 +1,10 @@
 doc-valid-idents = ["ARPAbet", "AudioWorklet", ".."]
+
+# Stricter than clippy defaults (100 / 25) to push toward helper extraction.
+# Never raise them to silence a finding: extract helpers instead.
+too-many-lines-threshold = 60
+cognitive-complexity-threshold = 15
+
+# Tests may unwrap and expect.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true

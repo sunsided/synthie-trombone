@@ -1,6 +1,8 @@
 //! `synthie-trombone`: play a Pink Trombone vocal tract in the terminal,
 //! type text and hear it spoken, or sing the melody of a MIDI file.
 
+#![forbid(unsafe_code)]
+
 mod app;
 mod audio;
 mod midi;

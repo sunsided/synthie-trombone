@@ -6,6 +6,8 @@
 //! `fill_*` methods for drawing. MIDI controllers play it too: the page
 //! forwards Web MIDI messages to [`Engine::midi`].
 
+#![forbid(unsafe_code)]
+
 use synthie::audio::fx::Reverb;
 use synthie::midi::MidiMessage;
 use synthie_trombone::midi::MidiPlayer;
