@@ -372,6 +372,145 @@ mod tests {
         assert!(worst < 2.0 * steady, "steady {steady}, jumps {worst}");
     }
 
+    /// Tract sizes for the timing tests: `(length, larynx, lips)`. The
+    /// shortest and the longest tract, with the native one as reference.
+    const SIZES: [(f32, f32, f32); 4] = [
+        (1.0, 0.0, 0.0),
+        (0.5, -1.0, 0.0),
+        (1.6, 0.0, 0.0),
+        (1.6, 1.0, 1.0),
+    ];
+
+    /// A voice with the tract size `(length, larynx, lips)` that sings the
+    /// schwa at 110 Hz, with vibrato and jitter off.
+    fn sized_voice((length, larynx, lips): (f32, f32, f32)) -> Trombone {
+        let mut t = Trombone::new(48_000.0);
+        t.set_tract_length(length);
+        t.set_larynx(larynx);
+        t.set_lips(lips);
+        t.set_frequency(110.0);
+        t.set_vibrato(0.0, 0.0);
+        t.set_jitter(0.0);
+        t.articulate_phoneme(Phoneme::Ax);
+        t.reset();
+        t
+    }
+
+    /// Fundamental frequency of `signal` in Hz, by autocorrelation between
+    /// 60 and 200 Hz, refined with a parabola through the peak.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss,
+        reason = "lags and lengths are small positive counts, exact in f32"
+    )]
+    fn f0(signal: &[f32], sr: f32) -> f32 {
+        let corr = |lag: usize| {
+            let len = signal.len() - lag;
+            let sum: f32 = signal[..len]
+                .iter()
+                .zip(&signal[lag..])
+                .map(|(p, q)| p * q)
+                .sum();
+            sum / len as f32
+        };
+        let (shortest, longest) = ((sr / 200.0) as usize, (sr / 60.0) as usize);
+        let best = (shortest..=longest)
+            .max_by(|&p, &q| corr(p).total_cmp(&corr(q)))
+            .expect("non-empty lag range");
+
+        let (before, peak, after) = (corr(best - 1), corr(best), corr(best + 1));
+        // At a strict maximum the curvature is negative. A flat or
+        // non-finite peak gives no refinement.
+        let curvature = before - 2.0 * peak + after;
+        let shift = if curvature < 0.0 {
+            0.5 * (before - after) / curvature
+        } else {
+            0.0
+        };
+        sr / (best as f32 + shift)
+    }
+
+    /// Samples `f` of a 48 kHz voice once per millisecond, `ms` times.
+    fn track(t: &mut Trombone, ms: usize, f: impl Fn(&Trombone) -> f32) -> Vec<f32> {
+        let mut buf = vec![0.0; 48];
+        (0..ms)
+            .map(|_| {
+                t.render(&mut buf);
+                f(t)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn f0_does_not_depend_on_tract_size() {
+        let measure = |size| {
+            let mut t = sized_voice(size);
+            t.note_on();
+            render(&mut t, 0.5);
+            f0(&render(&mut t, 0.5), 48_000.0)
+        };
+        let native = measure(SIZES[0]);
+        for size in SIZES {
+            let f = measure(size);
+            std::println!("{size:?}: F0 {f:.3} Hz, native {native:.3} Hz");
+            // The estimator's own bias is about 0.1 Hz; the tract must not add to it.
+            assert!((f - 110.0).abs() < 0.5, "{size:?}: F0 {f}");
+            assert!(
+                (f - native).abs() < 0.05,
+                "{size:?}: F0 {f}, native {native}"
+            );
+        }
+    }
+
+    #[test]
+    fn vibrato_and_jitter_do_not_depend_on_tract_size() {
+        let reference = |size| {
+            let mut t = sized_voice(size);
+            t.set_vibrato(0.02, 5.0);
+            // The natural amount (the default); 0 is steady, 2 and more shaky.
+            t.set_jitter(1.0);
+            t.note_on();
+            render(&mut t, 0.5);
+            track(&mut t, 2000, Trombone::frequency)
+        };
+        let native = reference(SIZES[0]);
+        for size in &SIZES[1..] {
+            let other = reference(*size);
+            // Block boundaries differ with the tract rate (10.7 to 19 ms),
+            // so the pitch tracks agree to the step of one block.
+            let worst = native
+                .iter()
+                .zip(&other)
+                .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+            std::println!("{size:?}: pitch track differs by up to {worst:.3} Hz");
+            assert!(worst < 2.0, "{size:?}: pitch differs by up to {worst} Hz");
+        }
+    }
+
+    #[test]
+    fn voicing_onset_does_not_depend_on_tract_size() {
+        let onset = |size| {
+            let mut t = sized_voice(size);
+            t.note_on();
+            let intensity = track(&mut t, 1000, Trombone::intensity);
+            intensity
+                .iter()
+                .position(|&i| i >= 0.99)
+                .expect("voice reaches full intensity")
+        };
+        let native = onset(SIZES[0]);
+        for size in &SIZES[1..] {
+            let ms = onset(*size);
+            std::println!("{size:?}: onset {ms} ms, native {native} ms");
+            // One block of the slowest tract is about 19 ms.
+            assert!(
+                native.abs_diff(ms) <= 20,
+                "{size:?}: onset {ms} ms, native {native} ms"
+            );
+        }
+    }
+
     #[test]
     #[should_panic(expected = "MIN_SAMPLE_RATE")]
     fn rejects_a_sample_rate_below_the_minimum() {
