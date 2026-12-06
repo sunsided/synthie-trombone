@@ -1,0 +1,32 @@
+# https://github.com/crate-ci/typos/blob/master/docs/reference.md
+[files]
+extend-exclude = [
+  "*.lock",
+  "fuzz/corpus/**",
+  "fuzz/artifacts/**",
+  "**/proptest-regressions/**",
+  "LICENSES/**",
+  "LICENSE-*",
+  "NOTICE-*",
+  "web/yarn.lock",
+  "web/src/lib/wasm/pkg/**",
+]
+
+[default.extend-words]
+# Project-specific words typos flags wrongly, e.g. `ser = "ser"`. Keep each entry justified.
+# ARPAbet vowel name (IY as in "beet"), used as `Phoneme::Iy` and in tables.
+iy = "iy"
+# A resonance of the vocal tract; the whole crate is about them.
+formant = "formant"
+# "ba" is the syllable the docs and tests sing and pronounce.
+ba = "ba"
+# Spelling-rule fragments in the text-to-speech letter rules (`ue`, `ture`)
+# and bolded letters in phoneme examples (f**a**ther, mea**s**ure).
+ue = "ue"
+ture = "ture"
+ther = "ther"
+ure = "ure"
+
+[default.extend-identifiers]
+# Plural of PNG.
+PNGs = "PNGs"

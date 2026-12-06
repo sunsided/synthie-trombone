@@ -3,11 +3,11 @@ members  = ["crates/synthie-trombone", "crates/synthie-trombone-cli", "crates/sy
 resolver = "3"
 
 [workspace.package]
-version    = "0.2.0"
 edition    = "2024"
 authors    = ["Markus Mayer <widemeadows@gmail.com>"]
 license    = "EUPL-1.2"
 repository = "https://github.com/sunsided/synthie-trombone"
+homepage   = "https://sunsided.github.io/synthie-trombone/"
 
 [workspace.dependencies]
 anyhow            = "1"
@@ -21,8 +21,23 @@ ratatui           = { version = "0.30.2", default-features = false, features = [
 synthie           = { git = "https://github.com/sunsided/synthie", default-features = false, features = ["std"] }
 synthie-ui        = { git = "https://github.com/sunsided/synthie", default-features = false, features = ["crossterm"] }
 
+[workspace.lints.rust]
+missing_docs = "warn"
+unsafe_code  = "forbid"
+
 [workspace.lints.clippy]
-pedantic = "warn"
+pedantic                        = { level = "warn", priority = -1 }
+mod_module_files                = "deny"
+missing_docs_in_private_items   = "warn"
+allow_attributes                = "warn"
+allow_attributes_without_reason = "warn"
+undocumented_unsafe_blocks      = "warn"
+multiple_unsafe_ops_per_block   = "warn"
+cognitive_complexity            = "warn"
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links  = "deny"
+private_intra_doc_links = "allow"
 
 [profile.dev.package.synthie-trombone]
 opt-level = 2

@@ -2,7 +2,7 @@
 //! branch, plus the articulation model that shapes it (tongue, constrictions,
 //! velum).
 //!
-//! The waveguide runs at twice [`INTERNAL_RATE`](crate::INTERNAL_RATE).
+//! The waveguide runs at twice [`INTERNAL_RATE`].
 //! Everything here is fixed-size: no allocation, ever.
 
 use crate::INTERNAL_RATE;
@@ -29,16 +29,27 @@ pub const TONGUE_INDEX: core::ops::RangeInclusive<f32> = 12.0..=29.0;
 /// Valid tongue body heights (diameter under the tongue; small is high).
 pub const TONGUE_DIAMETER: core::ops::RangeInclusive<f32> = 2.05..=3.5;
 
+/// Reflection coefficient at the glottis end of the oral tract.
 const GLOTTAL_REFLECTION: f32 = 0.75;
+/// Reflection coefficient at the lips and at the nostrils.
+///
+/// The value is negative, because an open end inverts the wave.
 const LIP_REFLECTION: f32 = -0.85;
+/// Amplitude factor per waveguide step at [`TRACT_RATE`]. It models the wall loss.
 const DAMPING: f32 = 0.999;
 /// The original's articulator speed, diameter units per second.
 pub(crate) const MOVEMENT_SPEED: f32 = 15.0;
+/// Offset of the tongue curve in diameter units, from the tract diagram of the original.
 const GRID_OFFSET: f32 = 1.7;
+/// Diameter of the first nasal cell when the velum is closed.
 const VELUM_CLOSED: f32 = 0.01;
+/// Diameter of the first nasal cell when the velum is fully open.
 const VELUM_OPEN: f32 = 0.4;
+/// Time in seconds for the turbulence envelope to go from 0 to 1, and back.
 const FRICATIVE_ATTACK: f32 = 0.1;
+/// Number of plosive bursts that can sound at the same time.
 const MAX_TRANSIENTS: usize = 8;
+/// Default waveguide rate in Hz: twice [`INTERNAL_RATE`].
 const TRACT_RATE: f32 = 2.0 * INTERNAL_RATE;
 
 /// A narrowing of the tract made by the tongue tip, the lips, or the back of
@@ -64,62 +75,114 @@ impl Constriction {
     }
 }
 
+/// A constriction slot: one constriction plus its turbulence state.
 #[derive(Clone, Copy, Debug)]
 struct Slot {
+    /// The constriction. [`sanitize`] has clamped it.
     c: Constriction,
+    /// `true` while the constriction shapes the tract.
+    ///
+    /// After a release it is `false`, and the turbulence fades out.
     alive: bool,
     /// Turbulence envelope, `0..1`, ramps on and off over 100 ms.
     fricative: f32,
 }
 
+/// A plosive burst that decays at one cell.
 #[derive(Clone, Copy, Debug, Default)]
 struct Transient {
+    /// Cell where the burst enters the waveguide. The value is less than [`N`].
     position: usize,
+    /// Current amplitude. Each step multiplies it by [`Tract::transient_decay`].
     amplitude: f32,
+    /// Waveguide steps until the burst stops. A burst at 0 is silent.
     steps_left: u32,
 }
 
 /// Oral and nasal waveguides plus their articulation state.
 #[derive(Clone, Debug)]
 pub(crate) struct Tract {
+    /// Wave part that travels to the lips, per oral cell.
     right: [f32; N],
+    /// Wave part that travels to the glottis, per oral cell.
     left: [f32; N],
+    /// Right-going wave out of junction `i`, between cells `i - 1` and `i`.
+    ///
+    /// Index 0 is the glottis end.
     junction_right: [f32; N],
+    /// Left-going wave out of junction `i`, between cells `i - 1` and `i`.
+    ///
+    /// Index [`N`] is the lip end.
     junction_left: [f32; N + 1],
+    /// Reflection coefficient of junction `i` at the start of the block. Index 0 is not used.
     reflection: [f32; N],
+    /// Reflection coefficient of junction `i` at the end of the block.
+    ///
+    /// [`Tract::step`] interpolates from [`Tract::reflection`] to this value.
     new_reflection: [f32; N],
+    /// Peak amplitude per oral cell. The peak decays by the factor 0.9999 per step.
     max_amplitude: [f32; N],
+    /// Current diameter per oral cell. It moves to [`Tract::target`].
     pub(crate) diameter: [f32; N],
+    /// Target diameter per oral cell: the tongue rest shape plus the constrictions.
     pub(crate) target: [f32; N],
 
+    /// Wave part that travels to the nostrils, per nasal cell.
     nose_right: [f32; NOSE_LEN],
+    /// Wave part that travels to the velum, per nasal cell.
     nose_left: [f32; NOSE_LEN],
+    /// Right-going wave out of nasal junction `i`. Index 0 is the velum junction.
     nose_junction_right: [f32; NOSE_LEN],
+    /// Left-going wave out of nasal junction `i`. Index [`NOSE_LEN`] is the nostril end.
     nose_junction_left: [f32; NOSE_LEN + 1],
+    /// Reflection coefficient of nasal junction `i`. Index 0 is not used.
+    ///
+    /// [`Tract::new`] computes it once, with the velum open.
     nose_reflection: [f32; NOSE_LEN],
+    /// Diameter per nasal cell. Index 0 is the velum opening.
     pub(crate) nose_diameter: [f32; NOSE_LEN],
+    /// Peak amplitude per nasal cell. The peak decays by the factor 0.9999 per step.
     nose_max_amplitude: [f32; NOSE_LEN],
 
+    /// Velum junction: reflection coefficient of the oral side at the start of the block.
     reflection_left: f32,
+    /// Velum junction: reflection coefficient of the lip side at the start of the block.
     reflection_right: f32,
+    /// Velum junction: reflection coefficient of the nasal side at the start of the block.
     reflection_nose: f32,
+    /// Velum junction: reflection coefficient of the oral side at the end of the block.
     new_reflection_left: f32,
+    /// Velum junction: reflection coefficient of the lip side at the end of the block.
     new_reflection_right: f32,
+    /// Velum junction: reflection coefficient of the nasal side at the end of the block.
     new_reflection_nose: f32,
 
+    /// Tongue body position as a cell index, in [`TONGUE_INDEX`].
     pub(crate) tongue_index: f32,
+    /// Tongue body height as a diameter, in [`TONGUE_DIAMETER`]. Small is high.
     pub(crate) tongue_diameter: f32,
+    /// Target velum diameter, from [`VELUM_CLOSED`] to [`VELUM_OPEN`].
     pub(crate) velum_target: f32,
+    /// Articulator speed in diameter units per second. The default is [`MOVEMENT_SPEED`].
     pub(crate) movement_speed: f32,
+    /// Constriction slots. `None` is a free slot.
     slots: [Option<Slot>; MAX_CONSTRICTIONS],
+    /// Plosive bursts. A new burst replaces the one with the fewest steps left.
     transients: [Transient; MAX_TRANSIENTS],
+    /// Amplitude factor per waveguide step for a burst.
     transient_decay: f32,
+    /// Burst length in waveguide steps: 0.2 s at the current rate.
     transient_life: u32,
+    /// Amplitude factor per waveguide step at the current rate.
+    ///
+    /// [`Tract::set_rate`] keeps the loss per second constant.
     damping: f32,
+    /// Last closed cell (diameter 0 or less) at the previous block. `None` if the tract was open.
     last_obstruction: Option<usize>,
 }
 
 impl Tract {
+    /// Makes a tract with the default tongue, a closed velum and silent waveguides.
     pub(crate) fn new() -> Self {
         let mut t = Self {
             right: [0.0; N],
@@ -152,16 +215,35 @@ impl Tract {
             transients: [Transient::default(); MAX_TRANSIENTS],
             // Original: strength · 2^(−200·t) over 0.2 s.
             transient_decay: powf(2.0, -200.0 / TRACT_RATE),
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "0.2 s at the tract rate is a small positive count, far below u32::MAX"
+            )]
             transient_life: (0.2 * TRACT_RATE) as u32,
             damping: DAMPING,
             last_obstruction: None,
         };
 
-        // Nasal cavity shape. Its reflections are computed once, with the
-        // velum open, as in the original.
-        #[allow(clippy::cast_precision_loss)]
-        for (i, nose) in t.nose_diameter.iter_mut().enumerate() {
+        t.init_nose();
+
+        t.compute_targets();
+        t.diameter = t.target;
+        t.calculate_reflections();
+        t.calculate_reflections();
+        t
+    }
+
+    /// Sets the nasal cavity shape and its reflection coefficients.
+    ///
+    /// The reflections are computed once, with the velum open, as in the
+    /// original. Then the velum closes.
+    fn init_nose(&mut self) {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "i is less than NOSE_LEN = 28, so both values are exact in f32"
+        )]
+        for (i, nose) in self.nose_diameter.iter_mut().enumerate() {
             let d = 2.0 * i as f32 / NOSE_LEN as f32;
             let dia = if i == 0 {
                 VELUM_OPEN
@@ -172,20 +254,19 @@ impl Tract {
             };
             *nose = dia.min(1.9);
         }
-        t.calculate_nose_reflections();
-        t.nose_diameter[0] = VELUM_CLOSED;
 
-        t.compute_targets();
-        t.diameter = t.target;
-        t.calculate_reflections();
-        t.calculate_reflections();
-        t
+        self.calculate_nose_reflections();
+        self.nose_diameter[0] = VELUM_CLOSED;
     }
 
     /// Change the glottal rate the waveguide runs at (twice this). A higher
     /// rate makes sound cross the 44 cells faster: a shorter tract. Loss and
     /// burst timing are kept constant in seconds.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the cast saturates; a valid audio rate gives a small positive count"
+    )]
     pub(crate) fn set_rate(&mut self, internal_rate: f32) {
         let tract_rate = 2.0 * internal_rate;
         self.transient_decay = powf(2.0, -200.0 / tract_rate);
@@ -208,15 +289,22 @@ impl Tract {
         self.transients = [Transient::default(); MAX_TRANSIENTS];
     }
 
+    /// Sets the tongue body position and height.
+    ///
+    /// The function clamps `index` to [`TONGUE_INDEX`] and `diameter` to [`TONGUE_DIAMETER`].
     pub(crate) fn set_tongue(&mut self, index: f32, diameter: f32) {
         self.tongue_index = index.clamp(*TONGUE_INDEX.start(), *TONGUE_INDEX.end());
         self.tongue_diameter = diameter.clamp(*TONGUE_DIAMETER.start(), *TONGUE_DIAMETER.end());
     }
 
+    /// Sets the velum target. `openness` is from 0 (closed) to 1 (open).
+    ///
+    /// The function clamps values outside that range.
     pub(crate) fn set_velum(&mut self, openness: f32) {
         self.velum_target = lerp(VELUM_CLOSED, VELUM_OPEN, openness.clamp(0.0, 1.0));
     }
 
+    /// Returns the current velum opening, from 0 (closed) to 1 (open).
     pub(crate) fn velum_openness(&self) -> f32 {
         ((self.nose_diameter[0] - VELUM_CLOSED) / (VELUM_OPEN - VELUM_CLOSED)).clamp(0.0, 1.0)
     }
@@ -245,6 +333,9 @@ impl Tract {
         }
     }
 
+    /// Returns the live constriction in `slot`.
+    ///
+    /// If the slot is free, released or out of range, returns `None`.
     pub(crate) fn constriction(&self, slot: usize) -> Option<Constriction> {
         self.slots
             .get(slot)
@@ -254,17 +345,22 @@ impl Tract {
             .map(|s| s.c)
     }
 
+    /// Returns the peak amplitude per oral cell, for display.
     pub(crate) fn amplitudes(&self) -> &[f32; N] {
         &self.max_amplitude
     }
 
+    /// Returns the peak amplitude per nasal cell, for display.
     pub(crate) fn nose_amplitudes(&self) -> &[f32; NOSE_LEN] {
         &self.nose_max_amplitude
     }
 
     /// Rest shape of cell `i` for the current tongue (after the original's
     /// `TractUI.setRestDiameter`).
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "i and the cell constants are less than N = 44, so they are exact in f32"
+    )]
     fn rest_diameter(&self, i: usize) -> f32 {
         if i < 7 {
             return 0.6;
@@ -289,11 +385,12 @@ impl Tract {
 
     /// Target shape: tongue rest shape, then every live constriction carved
     /// in with a raised-cosine shoulder.
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
         clippy::cast_precision_loss,
-        clippy::cast_sign_loss
+        clippy::cast_sign_loss,
+        reason = "index is in 2..44 and j is in 0..44 (both checked before use), so all casts are exact"
     )]
     fn compute_targets(&mut self) {
         for i in 0..N {
@@ -337,7 +434,10 @@ impl Tract {
 
     /// Per-block articulation update: move the tract towards its target,
     /// fire release bursts, update reflection coefficients.
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "cell offsets are less than N = 44, so they are exact in f32"
+    )]
     pub(crate) fn update_block(&mut self, dt: f32) {
         // Fricative envelopes; free slots whose noise has faded out.
         let ramp = dt / FRICATIVE_ATTACK;
@@ -395,6 +495,9 @@ impl Tract {
         self.calculate_reflections();
     }
 
+    /// Starts a plosive burst at cell `position`.
+    ///
+    /// The burst replaces the one with the fewest steps left.
     fn add_transient(&mut self, position: usize) {
         let life = self.transient_life;
         let slot = self
@@ -409,6 +512,9 @@ impl Tract {
         };
     }
 
+    /// Computes the nasal reflection coefficients from the nasal diameters.
+    ///
+    /// Each cell area has a floor of `1e-6`, so no division by zero occurs.
     fn calculate_nose_reflections(&mut self) {
         let mut a = [0.0; NOSE_LEN];
         for (a, d) in a.iter_mut().zip(&self.nose_diameter) {
@@ -419,6 +525,10 @@ impl Tract {
         }
     }
 
+    /// Moves the end-of-block reflection coefficients to the start of the block.
+    ///
+    /// Then the function computes new coefficients from the oral diameters and
+    /// the velum. If the area sum is near zero, the coefficient is 1.
     fn calculate_reflections(&mut self) {
         let mut a = [0.0; N];
         for (a, d) in a.iter_mut().zip(&self.diameter) {
@@ -521,10 +631,16 @@ impl Tract {
         lips + nose
     }
 
-    #[allow(
+    /// Adds frication `noise` after the constriction at `index` with `diameter`.
+    ///
+    /// The fractional part of `index` splits the noise between the next two
+    /// cells. The gain is 0 at a diameter of 0.3 or less, 1 from about 0.33 to
+    /// 0.575, and 0 at 0.7 or more.
+    #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        clippy::cast_precision_loss
+        clippy::cast_precision_loss,
+        reason = "index is in 2..=44 (checked above), so the cast gives its cell and is exact back in f32"
     )]
     fn add_turbulence(&mut self, noise: f32, index: f32, diameter: f32) {
         if !(2.0..=N as f32).contains(&index) || diameter <= 0.0 {
@@ -547,8 +663,12 @@ impl Tract {
     }
 }
 
+/// Returns `c` with finite values in the valid ranges.
+///
+/// The index goes to `0..=N`; a non-finite index becomes 0. The diameter goes
+/// to `-1..=5`; a non-finite diameter becomes 5, which has no effect.
 fn sanitize(c: Constriction) -> Constriction {
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(clippy::cast_precision_loss, reason = "N = 44 is exact in f32")]
     let index = if c.index.is_finite() {
         c.index.clamp(0.0, N as f32)
     } else {

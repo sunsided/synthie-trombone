@@ -1,6 +1,6 @@
 [package]
 name                 = "synthie-trombone"
-version.workspace    = true
+version              = "0.2.0"
 edition.workspace    = true
 authors              = [
     "Markus Mayer <widemeadows@gmail.com>",
@@ -8,11 +8,16 @@ authors              = [
 ]
 description          = "Allocation-free, sample-rate independent Pink Trombone vocal tract synthesizer with phonemes and text-to-speech, made for synthie"
 repository.workspace = true
+homepage.workspace   = true
 license.workspace = true
 readme               = "README.md"
 rust-version         = "1.88"
 keywords             = ["synthesizer", "speech", "vocal-tract", "waveguide", "audio"]
 categories           = ["multimedia::audio", "simulation", "no-std"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--html-in-header", "docs/mermaid.html"]
 
 [features]
 default = ["std"]
@@ -33,6 +38,14 @@ libm  = { workspace = true, optional = true }
 serde = { version = "1", default-features = false, features = ["derive"], optional = true }
 synthie = { workspace = true, optional = true }
 
+[[bench]]
+name    = "render"
+harness = false
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
 [[example]]
 name = "vowels"
 path = "examples/vowels.rs"
@@ -50,3 +63,7 @@ required-features = ["std"]
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
+proptest  = { version = "1.12.0", default-features = false, features = ["std"] }

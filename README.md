@@ -1,5 +1,11 @@
 # synthie-trombone
 
+[![crates.io](https://img.shields.io/crates/v/synthie-trombone-cli.svg)](https://crates.io/crates/synthie-trombone-cli)
+[![CI](https://github.com/sunsided/synthie-trombone/actions/workflows/ci.yml/badge.svg)](https://github.com/sunsided/synthie-trombone/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/sunsided/synthie-trombone/graph/badge.svg)](https://codecov.io/gh/sunsided/synthie-trombone)
+[![License](https://img.shields.io/badge/license-EUPL--1.2-blue)](https://github.com/sunsided/synthie-trombone#license)
+[![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-success.svg)](https://github.com/rust-secure-code/safety-dance/)
+
 This is [Pink Trombone](https://dood.al/pinktrombone/), Neil Thapen's
 physical model of the human voice, rebuilt in Rust: a glottal source pushes
 air through a 44-cell waveguide of the vocal tract, you squeeze the tract
@@ -9,9 +15,9 @@ give the characters in your game a voice.
 
 **Play it in your browser: https://sunsided.github.io/synthie-trombone/**
 
-![Singing an "ah" with the critter voice, a finger on the tongue tip](docs/singing.png)
+![Singing an "ah" with the critter voice, a finger on the tongue tip](https://raw.githubusercontent.com/sunsided/synthie-trombone/main/docs/singing.png)
 
-![The bright voice mid-sentence, about to close the lips for the "m" in "am"](docs/speaking.png)
+![The bright voice mid-sentence, about to close the lips for the "m" in "am"](https://raw.githubusercontent.com/sunsided/synthie-trombone/main/docs/speaking.png)
 
 ## Trying it out
 
@@ -20,7 +26,8 @@ AudioWorklet; `task web:dev` starts it locally with hot reload (it needs
 `wasm-pack` and Node with corepack). Everything below is about the
 terminal app and the library.
 
-You'll need a Rust toolchain (1.88 or newer for the library) and, on Linux,
+You'll need a Rust toolchain (1.95 or newer for the terminal app, 1.88 for
+the library without `midi`) and, on Linux,
 the ALSA headers for audio output (`libasound2-dev` on Debian and Ubuntu).
 The project uses [go-task](https://taskfile.dev/); `task` on its own lists
 everything it can do.
@@ -201,3 +208,11 @@ release.
 EUPL-1.2 (`LICENSE`), like synthie and game-toolkit. Derived from Pink
 Trombone, © 2017 Neil Thapen, used under the MIT licence; its notice is in
 `NOTICE-pink-trombone`.
+
+The examples (`crates/synthie-trombone/examples/`) are public domain
+(CC0-1.0), so you can copy them into anything. `REUSE.toml` records the
+license of every file; the texts are in `LICENSES/`.
+
+Unless you explicitly state otherwise, any contribution intentionally
+submitted for inclusion in this work by you shall be licensed as above,
+without any additional terms or conditions.

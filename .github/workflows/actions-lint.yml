@@ -1,20 +1,12 @@
-name: Workflow lint
+# Lints the workflows themselves. Action refs are tags here; pin with scripts/pin-actions.py.
+name: GitHub Actions lint
 
-# Lint the GitHub Actions setup itself: actionlint for correctness (expression
-# types, runner labels, shellcheck over `run:` scripts) and zizmor for security
-# (unpinned actions, template injection, excessive permissions, cache
-# poisoning, ...). Runs only when workflow or Dependabot config changes.
+# No path filters: a path-filtered workflow cannot be a required status check.
 on:
   push:
     branches: [main]
-    paths:
-      - ".github/**"
-      - "Taskfile.dist.yaml"
   pull_request:
-    branches: [main]
-    paths:
-      - ".github/**"
-      - "Taskfile.dist.yaml"
+  merge_group:
 
 permissions: {}
 
@@ -23,25 +15,31 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  lint:
-    name: actionlint + zizmor
+  actionlint:
+    name: actionlint
     runs-on: ubuntu-latest
     permissions:
-      contents: read # check out the repository; zizmor's online audits read action repos
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      # Official image (bundles shellcheck); install-action no longer ships actionlint.
+      # Pinned by digest here because scripts/pin-actions.py leaves docker:// refs alone.
+      - uses: docker://rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
         with:
-          enable-cache: false
-      # Same entry point as `task lint:actions` locally, so CI and developers
-      # run identical tool versions. The token enables zizmor's online audits
-      # (known-vulnerable actions, impostor commits, ref confusion).
-      - name: Lint workflows
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          uvx --from actionlint-py==1.7.12.25 actionlint -color
-          uvx zizmor==1.31.1 --format=github .
+          args: -color
+
+  zizmor:
+    name: zizmor
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Blocking mode: findings fail the job. security.yml uploads the same findings as SARIF.
+      - uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
+        with:
+          advanced-security: false

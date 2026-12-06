@@ -49,6 +49,8 @@ pub struct Articulation {
 }
 
 impl Articulation {
+    /// Builds a voiced vowel with the tongue body at `index` (cells) and
+    /// `diameter` (tract diameter units). The lips and velum stay neutral.
     const fn vowel(index: f32, diameter: f32) -> Self {
         Self {
             tongue: Some((index, diameter)),
@@ -60,11 +62,15 @@ impl Articulation {
         }
     }
 
+    /// Rounds the lips to the diameter `lips` at the lip cell [`LIPS`].
     const fn rounded(mut self, lips: f32) -> Self {
         self.lips = Some(Constriction::new(LIPS, lips));
         self
     }
 
+    /// Builds a consonant with a constriction at `index` (cells) of width
+    /// `diameter`. The tongue body is `None`, so the speech front end fills it
+    /// from the neighbouring vowel.
     const fn consonant(index: f32, diameter: f32, voiced: bool) -> Self {
         Self {
             tongue: None,
@@ -76,11 +82,13 @@ impl Articulation {
         }
     }
 
+    /// Opens the velum fully, so the air also flows through the nose.
     const fn nasal(mut self) -> Self {
         self.velum = 1.0;
         self
     }
 
+    /// Sets the tongue body to `index` (cells) and `diameter`.
     const fn with_tongue(mut self, index: f32, diameter: f32) -> Self {
         self.tongue = Some((index, diameter));
         self
@@ -102,11 +110,13 @@ const SHUT: f32 = 0.0;
 /// Narrow enough to hiss.
 const HISS: f32 = 0.45;
 
+/// Defines [`Phoneme`] together with its ARPAbet symbol and [`Manner`] tables.
+///
+/// Each entry is `Name = "SYMBOL", Manner;`, with optional doc attributes.
 macro_rules! phonemes {
     ($( $(#[$doc:meta])* $name:ident = $arpa:literal, $manner:ident; )*) => {
         /// An English phoneme (ARPAbet names).
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        #[allow(missing_docs)]
         pub enum Phoneme {
             $( $(#[$doc])* $name, )*
         }
@@ -170,23 +180,35 @@ phonemes! {
     Ow = "OW", Diphthong;
     /// b**oy**
     Oy = "OY", Diphthong;
+    /// **p**in
     P = "P", Stop;
+    /// **b**in
     B = "B", Stop;
+    /// **t**in
     T = "T", Stop;
+    /// **d**in
     D = "D", Stop;
+    /// **k**in
     K = "K", Stop;
+    /// **g**o
     G = "G", Stop;
+    /// **m**e
     M = "M", Nasal;
+    /// **n**o
     N = "N", Nasal;
     /// si**ng**
     Ng = "NG", Nasal;
+    /// **f**an
     F = "F", Fricative;
+    /// **v**an
     V = "V", Fricative;
     /// **th**in
     Th = "TH", Fricative;
     /// **th**is
     Dh = "DH", Fricative;
+    /// **s**ee
     S = "S", Fricative;
+    /// **z**oo
     Z = "Z", Fricative;
     /// **sh**e
     Sh = "SH", Fricative;
@@ -196,10 +218,15 @@ phonemes! {
     Ch = "CH", Affricate;
     /// **j**oy
     Jh = "JH", Affricate;
+    /// **l**ay
     L = "L", Approximant;
+    /// **r**ed
     R = "R", Approximant;
+    /// **w**e
     W = "W", Approximant;
+    /// **y**es
     Y = "Y", Approximant;
+    /// **h**at
     Hh = "HH", Aspirate;
     /// Silence.
     Sil = "SIL", Pause;
@@ -229,7 +256,10 @@ impl Phoneme {
     /// Target tract configuration. Diphthongs return the shape they start
     /// from (for `OW` a pure /o/, which no ARPAbet monophthong covers).
     #[must_use]
-    #[allow(clippy::match_same_arms)] // a lookup table
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one lookup table; splitting it would scatter the entries"
+    )]
     pub const fn articulation(self) -> Articulation {
         use Phoneme as P;
         match self {
@@ -301,6 +331,7 @@ impl Phoneme {
 }
 
 impl Articulation {
+    /// Sets the main constriction to `index` (cells) and `diameter`.
     const fn with_constriction(mut self, index: f32, diameter: f32) -> Self {
         self.constriction = Some(Constriction::new(index, diameter));
         self

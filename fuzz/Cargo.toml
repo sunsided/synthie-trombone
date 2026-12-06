@@ -1,0 +1,48 @@
+[package]
+name    = "synthie-trombone-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+# A separate workspace: cargo-fuzz builds it with nightly and its own flags.
+[workspace]
+
+[dependencies]
+libfuzzer-sys    = "0.4"
+synthie-trombone = { path = "../crates/synthie-trombone" }
+
+[[bin]]
+name  = "midi_file"
+path  = "fuzz_targets/midi_file.rs"
+test  = false
+doc   = false
+bench = false
+
+[[bin]]
+name  = "speech_text"
+path  = "fuzz_targets/speech_text.rs"
+test  = false
+doc   = false
+bench = false
+
+# Copied from the root workspace; `workspace = true` does not reach a separate workspace.
+[lints.rust]
+missing_docs = "warn"
+unsafe_code  = "forbid"
+
+[lints.clippy]
+pedantic                        = { level = "warn", priority = -1 }
+mod_module_files                = "deny"
+missing_docs_in_private_items   = "warn"
+allow_attributes                = "warn"
+allow_attributes_without_reason = "warn"
+undocumented_unsafe_blocks      = "warn"
+multiple_unsafe_ops_per_block   = "warn"
+cognitive_complexity            = "warn"
+
+[lints.rustdoc]
+broken_intra_doc_links  = "deny"
+private_intra_doc_links = "allow"

@@ -31,6 +31,24 @@
 //!   voice live from keys, pads, knobs, pedal and pitch bend.
 //! - **`no_std`:** disable `std` and enable `libm`.
 //!
+//! How a sample is made, and where text and MIDI come in:
+//!
+//! ```mermaid
+//! flowchart LR
+//!     text[text] --> speech[speech::Utterance]
+//!     speech --> speaker[speech::Speaker]
+//!     midi[MIDI] --> player[midi::MidiPlayer]
+//!     speaker --> voice
+//!     player --> voice
+//!     host[host calls] --> voice
+//!     subgraph voice [Trombone]
+//!         glottis[glottis] --> tract[oral tract]
+//!         tract <--> nose[nasal tract]
+//!         tract --> resample[resampler]
+//!     end
+//!     resample --> out[f32 samples]
+//! ```
+//!
 //! For games and other one-shot uses:
 //!
 //! ```
@@ -57,7 +75,6 @@
 
 #![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
-#![warn(missing_docs)]
 
 #[cfg(feature = "alloc")]
 extern crate alloc;

@@ -1,12 +1,14 @@
 [package]
 name                 = "synthie-trombone-cli"
-version.workspace    = true
+version              = "0.2.0"
 edition.workspace    = true
 authors.workspace    = true
 description          = "Pink Trombone in the terminal: play a vocal tract with keyboard and mouse, or type text and hear it spoken"
 repository.workspace = true
+homepage.workspace   = true
 license.workspace = true
 readme               = "../../README.md"
+rust-version         = "1.95"
 keywords             = ["synthesizer", "speech", "vocal-tract", "tui", "text-to-speech"]
 categories           = ["multimedia::audio", "command-line-utilities"]
 

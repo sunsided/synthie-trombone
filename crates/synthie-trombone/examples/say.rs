@@ -6,19 +6,13 @@
 //! cargo run -p synthie-trombone --example say --release -- --pitch 180 --rate 0.8 "Hello?"
 //! ```
 
-#![allow(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
-)]
-
 #[path = "support/wav.rs"]
 mod wav;
 
 use synthie_trombone::{Preset, Talker, normalize};
 
 fn main() -> std::io::Result<()> {
-    const SR: u32 = 48_000;
+    const SR: u16 = 48_000;
     let mut settings = Preset::Deep.settings();
     let mut text = Vec::new();
     let mut args = std::env::args().skip(1);
@@ -50,7 +44,7 @@ fn main() -> std::io::Result<()> {
         text.join(" ")
     };
 
-    let mut talker = Talker::new(SR as f32, settings);
+    let mut talker = Talker::new(f32::from(SR), settings);
     let utterance = talker.compile(&text);
     for s in utterance.segments() {
         print!("{} ", s.phoneme);
@@ -59,7 +53,10 @@ fn main() -> std::io::Result<()> {
     let mut out = talker.bake_utterance(utterance);
     normalize(&mut out, 0.89);
 
-    wav::write("say.wav", SR, &out)?;
-    println!("wrote say.wav ({:.1} s)", out.len() as f32 / SR as f32);
+    wav::write("say.wav", u32::from(SR), &out)?;
+    println!(
+        "wrote say.wav ({:.1} s)",
+        wav::seconds(out.len(), u32::from(SR))
+    );
     Ok(())
 }

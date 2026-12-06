@@ -95,30 +95,44 @@ impl fmt::Display for MidiError {
 #[cfg(feature = "std")]
 impl std::error::Error for MidiError {}
 
+/// A cursor over a byte slice. Every read checks the bounds.
 struct Reader<'a> {
+    /// The bytes to read.
     data: &'a [u8],
+    /// Index of the next byte in `data`. It can be equal to `data.len()`.
     pos: usize,
 }
 
 impl<'a> Reader<'a> {
+    /// A reader at the start of `data`.
     fn new(data: &'a [u8]) -> Self {
         Self { data, pos: 0 }
     }
 
+    /// Returns `true` if no bytes are left.
     fn done(&self) -> bool {
         self.pos >= self.data.len()
     }
 
+    /// Reads one byte.
+    ///
+    /// If no byte is left, returns [`MidiError::Truncated`].
     fn u8(&mut self) -> Result<u8, MidiError> {
         let b = *self.data.get(self.pos).ok_or(MidiError::Truncated)?;
         self.pos += 1;
         Ok(b)
     }
 
+    /// Returns the next byte, but does not move the cursor.
+    ///
+    /// If no byte is left, returns [`MidiError::Truncated`].
     fn peek(&self) -> Result<u8, MidiError> {
         self.data.get(self.pos).copied().ok_or(MidiError::Truncated)
     }
 
+    /// Reads the next `n` bytes as one slice.
+    ///
+    /// If fewer than `n` bytes are left, returns [`MidiError::Truncated`].
     fn bytes(&mut self, n: usize) -> Result<&'a [u8], MidiError> {
         let end = self.pos.checked_add(n).ok_or(MidiError::Truncated)?;
         let b = self.data.get(self.pos..end).ok_or(MidiError::Truncated)?;
@@ -126,6 +140,9 @@ impl<'a> Reader<'a> {
         Ok(b)
     }
 
+    /// Reads a big-endian `u32`.
+    ///
+    /// If fewer than 4 bytes are left, returns [`MidiError::Truncated`].
     fn u32(&mut self) -> Result<u32, MidiError> {
         let b = self.bytes(4)?;
         Ok(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
@@ -146,6 +163,7 @@ impl<'a> Reader<'a> {
         Err(MidiError::Malformed)
     }
 
+    /// The bytes that are not read yet. Empty at the end.
     fn rest(&self) -> &'a [u8] {
         &self.data[self.pos.min(self.data.len())..]
     }
@@ -153,25 +171,48 @@ impl<'a> Reader<'a> {
 
 /// An event before tick-to-seconds conversion.
 enum Raw {
+    /// A note-on with a velocity above 0.
     NoteOn {
+        /// Absolute time in ticks from the start of the track.
         tick: u64,
+        /// MIDI key, 60 is middle C.
         key: u8,
+        /// Note-on velocity, from 1 to 127.
         velocity: u8,
+        /// MIDI channel, 0-based.
         channel: u8,
     },
+    /// A note-off, or a note-on with velocity 0.
     NoteOff {
+        /// Absolute time in ticks from the start of the track.
         tick: u64,
+        /// MIDI key, 60 is middle C.
         key: u8,
+        /// MIDI channel, 0-based.
         channel: u8,
     },
+    /// A lyric meta event (`FF 05`).
     Lyric {
+        /// Absolute time in ticks from the start of the track.
         tick: u64,
+        /// The decoded text, without control characters.
         text: String,
     },
+    /// A text meta event (`FF 01`).
     Text {
+        /// Absolute time in ticks from the start of the track.
         tick: u64,
+        /// The decoded text, without control characters.
         text: String,
     },
+}
+
+/// The name and the events of one track, before tick-to-seconds conversion.
+struct RawTrack {
+    /// The first track name meta event (`FF 03`), if any.
+    name: Option<String>,
+    /// Note, lyric and text events, in file order.
+    events: Vec<Raw>,
 }
 
 /// Decode MIDI text. It is nominally ASCII, with Latin-1 the common practice
@@ -189,30 +230,14 @@ fn text(bytes: &[u8]) -> String {
 ///
 /// # Errors
 ///
-/// See [`MidiError`].
-#[allow(clippy::cast_precision_loss, clippy::too_many_lines)] // one pass over the format
+/// See [`MidiError`]. A malformed event in any `MTrk` chunk fails the whole
+/// parse, also when other tracks are valid.
 pub fn parse(data: &[u8]) -> Result<MidiFile, MidiError> {
     let mut r = Reader::new(data);
-    if r.bytes(4).map_err(|_| MidiError::NotMidi)? != b"MThd" {
-        return Err(MidiError::NotMidi);
-    }
-    let header_len = r.u32()? as usize;
-    let header = r.bytes(header_len)?;
-    if header.len() < 6 {
-        return Err(MidiError::Truncated);
-    }
-    let format = u16::from_be_bytes([header[0], header[1]]);
-    let division = u16::from_be_bytes([header[4], header[5]]);
-    if format == 2 {
-        return Err(MidiError::Format2);
-    }
-    if division & 0x8000 != 0 {
-        return Err(MidiError::SmpteTiming);
-    }
-    let ppq = f64::from(division.max(1));
+    let ppq = read_header(&mut r)?;
 
     let mut tempo: Vec<(u64, u32)> = Vec::new(); // (tick, microseconds per quarter)
-    let mut raw_tracks: Vec<(Option<String>, Vec<Raw>)> = Vec::new();
+    let mut raw_tracks: Vec<RawTrack> = Vec::new();
 
     while !r.done() {
         // Some writers pad files with zero bytes; any other leftover that is
@@ -220,182 +245,333 @@ pub fn parse(data: &[u8]) -> Result<MidiFile, MidiError> {
         if r.rest().iter().all(|&b| b == 0) {
             break;
         }
+
         let id = r.bytes(4)?;
         let len = r.u32()? as usize;
         let chunk = r.bytes(len)?;
-        if id != b"MTrk" {
-            continue;
+        if id == b"MTrk" {
+            raw_tracks.push(read_track(chunk, &mut tempo)?);
         }
-        let mut t = Reader::new(chunk);
-        let mut tick = 0u64;
-        let mut status = 0u8;
-        let mut name = None;
-        let mut events = Vec::new();
-        while !t.done() {
-            tick += u64::from(t.vlq()?);
-            let mut b = t.peek()?;
-            if b & 0x80 != 0 {
-                t.pos += 1;
-                if b < 0xf0 {
-                    status = b;
-                }
-            } else {
-                // Running status: reuse the last channel status.
-                b = status;
-            }
-            match b {
-                0xff => {
-                    let kind = t.u8()?;
-                    let len = t.vlq()? as usize;
-                    let data = t.bytes(len)?;
-                    match kind {
-                        0x51 if data.len() == 3 => {
-                            let us = u32::from_be_bytes([0, data[0], data[1], data[2]]);
-                            tempo.push((tick, us));
-                        }
-                        0x03 if name.is_none() => name = Some(text(data)),
-                        0x05 => events.push(Raw::Lyric {
-                            tick,
-                            text: text(data),
-                        }),
-                        0x01 => events.push(Raw::Text {
-                            tick,
-                            text: text(data),
-                        }),
-                        0x2f => break,
-                        _ => {}
-                    }
-                }
-                0xf0 | 0xf7 => {
-                    let len = t.vlq()? as usize;
-                    t.bytes(len)?;
-                }
-                0x80..=0xef => {
-                    let channel = b & 0x0f;
-                    match b & 0xf0 {
-                        0x80 => {
-                            let key = t.u8()?;
-                            t.u8()?;
-                            events.push(Raw::NoteOff { tick, key, channel });
-                        }
-                        0x90 => {
-                            let key = t.u8()?;
-                            let velocity = t.u8()?;
-                            events.push(if velocity == 0 {
-                                Raw::NoteOff { tick, key, channel }
-                            } else {
-                                Raw::NoteOn {
-                                    tick,
-                                    key,
-                                    velocity,
-                                    channel,
-                                }
-                            });
-                        }
-                        0xc0 | 0xd0 => {
-                            t.u8()?;
-                        }
-                        _ => {
-                            t.bytes(2)?;
-                        }
-                    }
-                }
-                // A data byte with no running status to apply: skip it.
-                _ => {
-                    t.pos += 1;
-                }
-            }
-        }
-        raw_tracks.push((name, events));
     }
 
-    // Tempo map: tick -> seconds.
-    tempo.sort_by_key(|&(tick, _)| tick);
-    if tempo.first().is_none_or(|&(tick, _)| tick > 0) {
-        tempo.insert(0, (0, 500_000));
+    let map = TempoMap::new(tempo, ppq);
+    let tracks = raw_tracks
+        .into_iter()
+        .map(|raw| build_track(raw, &map))
+        .collect();
+
+    Ok(MidiFile { tracks })
+}
+
+/// Reads the `MThd` chunk and returns the ticks per quarter note.
+///
+/// A division of 0 becomes 1, so that the tempo map never divides by 0.
+///
+/// # Errors
+///
+/// - If the data does not start with `MThd`, returns [`MidiError::NotMidi`].
+/// - If the header is shorter than 6 bytes, returns [`MidiError::Truncated`].
+/// - If the file is format 2, returns [`MidiError::Format2`].
+/// - If the division is SMPTE-based, returns [`MidiError::SmpteTiming`].
+fn read_header(r: &mut Reader<'_>) -> Result<f64, MidiError> {
+    if r.bytes(4).map_err(|_| MidiError::NotMidi)? != b"MThd" {
+        return Err(MidiError::NotMidi);
     }
-    let mut map: Vec<(u64, f64, f64)> = Vec::with_capacity(tempo.len()); // (tick, seconds, s/tick)
-    let mut seconds = 0.0;
-    for (k, &(tick, us)) in tempo.iter().enumerate() {
-        if let Some(&(prev_tick, prev_s, rate)) = map.last() {
-            seconds = prev_s + (tick - prev_tick) as f64 * rate;
-        }
-        let rate = f64::from(us) / 1_000_000.0 / ppq;
-        if k > 0 && map.last().is_some_and(|m| m.0 == tick) {
-            map.pop();
-        }
-        map.push((tick, seconds, rate));
+
+    let header_len = r.u32()? as usize;
+    let header = r.bytes(header_len)?;
+    if header.len() < 6 {
+        return Err(MidiError::Truncated);
     }
-    let to_seconds = |tick: u64| -> f64 {
-        let i = map.partition_point(|m| m.0 <= tick).saturating_sub(1);
-        let (t0, s0, rate) = map[i];
-        s0 + (tick - t0) as f64 * rate
+
+    let format = u16::from_be_bytes([header[0], header[1]]);
+    let division = u16::from_be_bytes([header[4], header[5]]);
+    if format == 2 {
+        return Err(MidiError::Format2);
+    }
+
+    if division & 0x8000 != 0 {
+        return Err(MidiError::SmpteTiming);
+    }
+
+    Ok(f64::from(division.max(1)))
+}
+
+/// Reads the events of one `MTrk` chunk.
+///
+/// Tempo events go to `tempo` as `(tick, microseconds per quarter)`, because
+/// a tempo change in one track applies to all tracks. The track stops at the
+/// end-of-track meta event or at the end of the chunk.
+///
+/// # Errors
+///
+/// If an event is cut off, returns [`MidiError::Truncated`]. If a
+/// variable-length number is too long, returns [`MidiError::Malformed`].
+fn read_track(chunk: &[u8], tempo: &mut Vec<(u64, u32)>) -> Result<RawTrack, MidiError> {
+    let mut t = Reader::new(chunk);
+    let mut tick = 0u64;
+    let mut status = 0u8;
+    let mut track = RawTrack {
+        name: None,
+        events: Vec::new(),
     };
 
-    let mut file = MidiFile::default();
-    for (name, events) in raw_tracks {
-        let mut track = Track {
-            name,
-            ..Track::default()
+    while !t.done() {
+        tick += u64::from(t.vlq()?);
+        let b = read_status(&mut t, &mut status)?;
+        let end_of_track = match b {
+            0xff => read_meta(&mut t, tick, tempo, &mut track)?,
+            0xf0 | 0xf7 => {
+                let len = t.vlq()? as usize;
+                t.bytes(len)?;
+                false
+            }
+            0x80..=0xef => {
+                read_channel_event(&mut t, tick, b, &mut track.events)?;
+                false
+            }
+            // A data byte with no running status to apply: skip it.
+            _ => {
+                t.pos += 1;
+                false
+            }
         };
-        // Open notes per (channel, key): start tick and velocity.
-        let mut open: Vec<(u8, u8, u64, u8)> = Vec::new();
-        for e in events {
-            match e {
+        if end_of_track {
+            break;
+        }
+    }
+
+    Ok(track)
+}
+
+/// Returns the status byte of the next event.
+///
+/// If the next byte is a status byte, the reader moves past it. A channel
+/// status byte (below `0xF0`) also becomes the new running status. If the
+/// next byte is a data byte, the reader does not move, and the function
+/// returns the running status.
+///
+/// # Errors
+///
+/// If no byte is left, returns [`MidiError::Truncated`].
+fn read_status(t: &mut Reader<'_>, running: &mut u8) -> Result<u8, MidiError> {
+    let b = t.peek()?;
+    if b & 0x80 == 0 {
+        // Running status: reuse the last channel status.
+        return Ok(*running);
+    }
+
+    t.pos += 1;
+    if b < 0xf0 {
+        *running = b;
+    }
+
+    Ok(b)
+}
+
+/// Reads one meta event (after the `FF` byte) at `tick`.
+///
+/// Keeps tempo, the first track name, lyric and text events. Skips all
+/// other meta events. Returns `true` for the end-of-track event.
+///
+/// # Errors
+///
+/// If the event is cut off, returns [`MidiError::Truncated`]. If its length
+/// is too long, returns [`MidiError::Malformed`].
+fn read_meta(
+    t: &mut Reader<'_>,
+    tick: u64,
+    tempo: &mut Vec<(u64, u32)>,
+    track: &mut RawTrack,
+) -> Result<bool, MidiError> {
+    let kind = t.u8()?;
+    let len = t.vlq()? as usize;
+    let data = t.bytes(len)?;
+    match kind {
+        0x51 if data.len() == 3 => {
+            let us = u32::from_be_bytes([0, data[0], data[1], data[2]]);
+            tempo.push((tick, us));
+        }
+        0x03 if track.name.is_none() => track.name = Some(text(data)),
+        0x05 => track.events.push(Raw::Lyric {
+            tick,
+            text: text(data),
+        }),
+        0x01 => track.events.push(Raw::Text {
+            tick,
+            text: text(data),
+        }),
+        0x2f => return Ok(true),
+        _ => {}
+    }
+
+    Ok(false)
+}
+
+/// Reads the data bytes of one channel event with status `b` at `tick`.
+///
+/// Keeps note-on and note-off events. A note-on with velocity 0 becomes a
+/// note-off. Skips the data bytes of all other channel events.
+///
+/// # Errors
+///
+/// If the event is cut off, returns [`MidiError::Truncated`].
+fn read_channel_event(
+    t: &mut Reader<'_>,
+    tick: u64,
+    b: u8,
+    events: &mut Vec<Raw>,
+) -> Result<(), MidiError> {
+    let channel = b & 0x0f;
+    match b & 0xf0 {
+        0x80 => {
+            let key = t.u8()?;
+            t.u8()?;
+            events.push(Raw::NoteOff { tick, key, channel });
+        }
+        0x90 => {
+            let key = t.u8()?;
+            let velocity = t.u8()?;
+            events.push(if velocity == 0 {
+                Raw::NoteOff { tick, key, channel }
+            } else {
                 Raw::NoteOn {
                     tick,
                     key,
                     velocity,
                     channel,
-                } => {
-                    open.push((channel, key, tick, velocity));
                 }
-                Raw::NoteOff { tick, key, channel } => {
-                    if let Some(i) = open.iter().position(|o| o.0 == channel && o.1 == key) {
-                        let (channel, key, start, velocity) = open.remove(i);
-                        let s = to_seconds(start);
-                        track.notes.push(Note {
-                            start: s,
-                            duration: (to_seconds(tick) - s).max(0.0),
-                            key,
-                            velocity,
-                            channel,
-                        });
-                    }
-                }
-                Raw::Lyric { tick, text } => track.lyrics.push(Lyric {
-                    time: to_seconds(tick),
-                    text,
-                }),
-                Raw::Text { tick, text } => track.texts.push(Lyric {
-                    time: to_seconds(tick),
-                    text,
-                }),
-            }
+            });
         }
-        track
-            .notes
-            .sort_by(|a, b| a.start.total_cmp(&b.start).then(b.key.cmp(&a.key)));
-        file.tracks.push(track);
+        0xc0 | 0xd0 => {
+            t.u8()?;
+        }
+        _ => {
+            t.bytes(2)?;
+        }
     }
-    Ok(file)
+
+    Ok(())
+}
+
+/// Converts ticks to seconds with the tempo changes of all tracks.
+///
+/// Each entry is `(tick, seconds, seconds per tick)`. The entries are sorted
+/// by tick, and the first entry is at tick 0. The map is never empty.
+struct TempoMap(Vec<(u64, f64, f64)>);
+
+impl TempoMap {
+    /// Builds the map from `(tick, microseconds per quarter)` tempo events.
+    ///
+    /// If no tempo event is at tick 0, the map starts at 120 bpm. If two
+    /// events have the same tick, the later one in sort order wins.
+    fn new(mut tempo: Vec<(u64, u32)>, ppq: f64) -> Self {
+        tempo.sort_by_key(|&(tick, _)| tick);
+        if tempo.first().is_none_or(|&(tick, _)| tick > 0) {
+            tempo.insert(0, (0, 500_000));
+        }
+
+        let mut map: Vec<(u64, f64, f64)> = Vec::with_capacity(tempo.len());
+        let mut seconds = 0.0;
+        for (k, &(tick, us)) in tempo.iter().enumerate() {
+            if let Some(&(prev_tick, prev_s, rate)) = map.last() {
+                seconds = prev_s + ticks_as_f64(tick - prev_tick) * rate;
+            }
+
+            let rate = f64::from(us) / 1_000_000.0 / ppq;
+            if k > 0 && map.last().is_some_and(|m| m.0 == tick) {
+                map.pop();
+            }
+
+            map.push((tick, seconds, rate));
+        }
+
+        Self(map)
+    }
+
+    /// The time in seconds of `tick`.
+    fn seconds(&self, tick: u64) -> f64 {
+        let i = self.0.partition_point(|m| m.0 <= tick).saturating_sub(1);
+        let (t0, s0, rate) = self.0[i];
+        s0 + ticks_as_f64(tick - t0) * rate
+    }
+}
+
+/// Converts a tick count to `f64`.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "Tick counts are exact up to 2^53. Above that, the value rounds to the nearest f64. No real song gets near this limit."
+)]
+fn ticks_as_f64(ticks: u64) -> f64 {
+    ticks as f64
+}
+
+/// Pairs note-ons with note-offs and converts all times to seconds.
+///
+/// A note-off closes the oldest open note with the same channel and key.
+/// A note-off without an open note is ignored. Notes that never close are
+/// dropped. The notes are sorted by start time, then by key, highest first.
+fn build_track(raw: RawTrack, map: &TempoMap) -> Track {
+    let mut track = Track {
+        name: raw.name,
+        ..Track::default()
+    };
+    // Open notes per (channel, key): start tick and velocity.
+    let mut open: Vec<(u8, u8, u64, u8)> = Vec::new();
+    for e in raw.events {
+        match e {
+            Raw::NoteOn {
+                tick,
+                key,
+                velocity,
+                channel,
+            } => {
+                open.push((channel, key, tick, velocity));
+            }
+            Raw::NoteOff { tick, key, channel } => {
+                if let Some(i) = open.iter().position(|o| o.0 == channel && o.1 == key) {
+                    let (channel, key, start, velocity) = open.remove(i);
+                    let s = map.seconds(start);
+                    track.notes.push(Note {
+                        start: s,
+                        duration: (map.seconds(tick) - s).max(0.0),
+                        key,
+                        velocity,
+                        channel,
+                    });
+                }
+            }
+            Raw::Lyric { tick, text } => track.lyrics.push(Lyric {
+                time: map.seconds(tick),
+                text,
+            }),
+            Raw::Text { tick, text } => track.texts.push(Lyric {
+                time: map.seconds(tick),
+                text,
+            }),
+        }
+    }
+
+    track
+        .notes
+        .sort_by(|a, b| a.start.total_cmp(&b.start).then(b.key.cmp(&a.key)));
+    track
 }
 
 /// Write a single-track MIDI file (format 0, 120 bpm) with `notes` given
 /// as `(start seconds, duration seconds, key, lyric)`. Lyrics become lyric
 /// meta events on their notes.
 #[must_use]
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "Lyric and track lengths stay far below 4 GiB for any song that this function writes."
+)]
 pub fn write(notes: &[(f64, f64, u8, Option<&str>)]) -> Vec<u8> {
-    // 480 ticks per quarter at 120 bpm: 960 ticks per second.
-    const TICKS_PER_SECOND: f64 = 960.0;
-    // Round half up by hand: `f64::round` is not in `core`.
-    let tick = |s: f64| (s.max(0.0) * TICKS_PER_SECOND + 0.5) as u32;
     // (tick, order, bytes): note-offs before note-ons at the same tick.
     let mut events: Vec<(u32, u8, Vec<u8>)> = Vec::new();
     for &(start, duration, key, lyric) in notes {
-        let on = tick(start);
-        let off = tick(start + duration).max(on + 1);
+        let on = seconds_to_tick(start);
+        let off = seconds_to_tick(start + duration).max(on + 1);
         if let Some(text) = lyric {
             let mut e = alloc::vec![0xff, 0x05];
             let bytes: Vec<u8> = text
@@ -433,6 +609,26 @@ pub fn write(notes: &[(f64, f64, u8, Option<&str>)]) -> Vec<u8> {
     out
 }
 
+/// Converts seconds to ticks of the file that [`write()`] makes.
+///
+/// The file has 480 ticks per quarter at 120 bpm, which is 960 ticks per
+/// second. Negative times become tick 0.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "The value is not negative after max(0.0). The cast saturates values above u32::MAX."
+)]
+fn seconds_to_tick(s: f64) -> u32 {
+    // 480 ticks per quarter at 120 bpm: 960 ticks per second.
+    const TICKS_PER_SECOND: f64 = 960.0;
+    // Round half up by hand: `f64::round` is not in `core`.
+    (s.max(0.0) * TICKS_PER_SECOND + 0.5) as u32
+}
+
+/// Appends `v` to `out` as a MIDI variable-length quantity.
+///
+/// The most significant 7-bit group comes first. All bytes except the last
+/// have the continuation bit set.
 fn push_vlq(mut v: u32, out: &mut Vec<u8>) {
     let mut bytes = [0u8; 5];
     let mut n = 0;
@@ -470,6 +666,8 @@ pub(crate) mod tests {
     use super::*;
     use alloc::vec;
 
+    /// Appends `v` to `out` as a variable-length quantity. This is a second
+    /// encoder, independent of [`push_vlq`].
     fn vlq(mut v: u32, out: &mut Vec<u8>) {
         let mut stack = vec![(v & 0x7f) as u8];
         v >>= 7;
@@ -501,6 +699,7 @@ pub(crate) mod tests {
         out
     }
 
+    /// The bytes of a lyric meta event with the text `s`.
     pub(crate) fn lyric(s: &str) -> Vec<u8> {
         let mut v = vec![0xff, 0x05, u8::try_from(s.len()).unwrap()];
         v.extend(s.bytes());

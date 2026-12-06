@@ -1,6 +1,8 @@
 //! `synthie-trombone`: play a Pink Trombone vocal tract in the terminal,
 //! type text and hear it spoken, or sing the melody of a MIDI file.
 
+#![forbid(unsafe_code)]
+
 mod app;
 mod audio;
 mod midi;
@@ -30,16 +32,19 @@ use std::{io, panic, time::Duration};
 #[derive(Debug, Parser)]
 #[command(name = "synthie-trombone", version, about)]
 struct Cli {
+    /// The subcommand. `None` starts the terminal UI.
     #[command(subcommand)]
     command: Option<Command>,
 }
 
+/// Subcommands that run without the terminal UI.
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Sing the melody of a MIDI file into a WAV file.
     Sing(sing::SingArgs),
 }
 
+/// Parses the command line and runs the subcommand or the terminal UI.
 fn main() -> Result<()> {
     match Cli::parse().command {
         Some(Command::Sing(args)) => sing::run(&args),
@@ -47,6 +52,10 @@ fn main() -> Result<()> {
     }
 }
 
+/// Runs the terminal UI until the user quits.
+///
+/// Starts audio and MIDI, sets up the terminal, runs the event loop and restores the terminal.
+/// A panic hook restores the terminal too.
 fn tui() -> Result<()> {
     let original_hook = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
@@ -92,6 +101,7 @@ fn tui() -> Result<()> {
     result
 }
 
+/// Runs the event loop: one frame about every 16 ms. Returns when [`app::App::key`] asks to quit.
 fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut app::App) -> Result<()> {
     loop {
         app.tick();
@@ -116,6 +126,7 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut app::App
     }
 }
 
+/// Leaves raw mode and the alternate screen, and turns mouse capture off.
 fn restore() -> Result<()> {
     disable_raw_mode()?;
     execute!(io::stdout(), LeaveAlternateScreen, DisableMouseCapture)?;

@@ -1,16 +1,28 @@
 //! [`Trombone`]: the complete voice — glottis, tract, noise and resampling —
 //! behind a small, real-time safe API.
+//!
+//! The `impl Trombone` blocks live in submodules, one per concern:
+//!
+//! - [`pitch`]: voicing gate, pitch, glide and tract length.
+//! - [`articulation`]: tongue, constrictions, velum and phonemes.
+//! - [`inspection`]: read-only tract state for display.
+//! - [`audio`]: sample generation and output gain.
+
+mod articulation;
+mod audio;
+mod inspection;
+mod pitch;
 
 use crate::INTERNAL_RATE;
-use crate::glottis::{DEFAULT_ATTACK, DEFAULT_RELEASE, Glottis};
-use crate::math::midi_to_hz;
+use crate::glottis::Glottis;
 use crate::noise::{BandPass, Rng, Simplex};
-use crate::phoneme::{Articulation, Phoneme};
-use crate::tract::{Constriction, MOVEMENT_SPEED, N, NOSE_LEN, Tract};
+use crate::tract::Tract;
 use core::f32::consts::PI;
 
 /// Internal samples per parameter block.
-const BLOCK: u32 = 512;
+///
+/// A `u16`, so that the conversion to `f32` is exact and lossless.
+const BLOCK: u16 = 512;
 /// Constriction slot used by [`Trombone::articulate`] for the main closure.
 pub const SLOT_MAIN: usize = 0;
 /// Constriction slot used by [`Trombone::articulate`] for lip rounding.
@@ -27,24 +39,44 @@ pub const SLOT_LIPS: usize = 1;
 /// audio callback.
 #[derive(Clone, Debug)]
 pub struct Trombone {
+    /// Voice source: pitch, tenseness, voicing gate and glottal flow.
     glottis: Glottis,
+    /// Oral and nasal waveguide. It runs two steps per internal sample.
     tract: Tract,
+    /// Smooth noise for vibrato, wobble and jitter.
     simplex: Simplex,
+    /// White noise source for aspiration and frication.
     rng: Rng,
+    /// Band-pass filter that shapes white noise into frication noise.
     frication: BandPass,
-    block_pos: u32,
+    /// Position in the current parameter block, from 0 to `BLOCK - 1`.
+    block_pos: u16,
 
+    /// Output sample rate in Hz. Always positive and finite.
     sample_rate: f32,
+    /// Model sample rate in Hz: [`INTERNAL_RATE`] divided by the tract length.
     internal_rate: f32,
+    /// Tract length relative to the native tract, from 0.5 to 1.6.
     tract_length: f32,
+    /// Internal samples per output sample: `internal_rate / sample_rate`.
     step: f64,
+    /// Resampler position between `prev` and `cur`, in internal samples.
+    ///
+    /// A value of 1 or more makes [`process`](Self::process) compute new
+    /// internal samples first.
     frac: f64,
+    /// Previous internal sample, the left point of the interpolation.
     prev: f32,
+    /// Current internal sample, the right point of the interpolation.
     cur: f32,
 
+    /// Last input of the DC blocker.
     dc_x: f32,
+    /// Last output of the DC blocker.
     dc_y: f32,
+    /// Pole of the DC blocker. The cutoff is about 10 Hz.
     dc_r: f32,
+    /// Output gain. Never negative.
     gain: f32,
 }
 
@@ -111,311 +143,6 @@ impl Trombone {
         self.dc_x = 0.0;
         self.dc_y = 0.0;
     }
-
-    // ----- voicing and pitch -------------------------------------------
-
-    /// Start phonating (the original's "touching the voicebox").
-    pub fn note_on(&mut self) {
-        self.glottis.voiced = true;
-    }
-
-    /// Stop phonating; the voice fades out.
-    pub fn note_off(&mut self) {
-        self.glottis.voiced = false;
-    }
-
-    /// Start phonating at a MIDI note.
-    pub fn note_on_midi(&mut self, note: f32) {
-        self.set_note(note);
-        self.note_on();
-    }
-
-    /// Set the voicing gate directly.
-    pub fn set_voiced(&mut self, voiced: bool) {
-        self.glottis.voiced = voiced;
-    }
-
-    /// Whether the voicing gate is on.
-    #[must_use]
-    pub fn is_voiced(&self) -> bool {
-        self.glottis.voiced
-    }
-
-    /// Phonate continuously, ignoring the gate, like the original web toy.
-    pub fn set_always_voice(&mut self, on: bool) {
-        self.glottis.always_voice = on;
-    }
-
-    /// Target pitch in Hz (clamped to 20‥2000).
-    pub fn set_frequency(&mut self, hz: f32) {
-        if hz.is_finite() {
-            self.glottis.target_frequency = hz.clamp(20.0, 2000.0);
-        }
-    }
-
-    /// Target pitch as a (fractional) MIDI note.
-    pub fn set_note(&mut self, note: f32) {
-        self.set_frequency(midi_to_hz(note));
-    }
-
-    /// Target pitch in Hz.
-    #[must_use]
-    pub fn target_frequency(&self) -> f32 {
-        self.glottis.target_frequency
-    }
-
-    /// Current pitch in Hz, after glide, vibrato and jitter.
-    #[must_use]
-    pub fn frequency(&self) -> f32 {
-        self.glottis.frequency()
-    }
-
-    /// Glottal tenseness, `0` (breathy whisper) to `1` (pressed).
-    pub fn set_tenseness(&mut self, tenseness: f32) {
-        if tenseness.is_finite() {
-            self.glottis.target_tenseness = tenseness.clamp(0.0, 1.0);
-        }
-    }
-
-    /// Glottal tenseness.
-    #[must_use]
-    pub fn tenseness(&self) -> f32 {
-        self.glottis.target_tenseness
-    }
-
-    /// Vibrato depth (relative pitch, default `0.005`) and rate in Hz.
-    pub fn set_vibrato(&mut self, amount: f32, hz: f32) {
-        if amount.is_finite() && hz.is_finite() {
-            self.glottis.vibrato_amount = amount.clamp(0.0, 0.5);
-            self.glottis.vibrato_frequency = hz.clamp(0.0, 30.0);
-        }
-    }
-
-    /// The original's large, slow pitch wobble.
-    pub fn set_wobble(&mut self, on: bool) {
-        self.glottis.wobble = on;
-    }
-
-    /// Glide speed: relative pitch change per 10.7 ms block (default `0.1`).
-    /// Larger is faster; `f32::INFINITY` jumps.
-    pub fn set_glide(&mut self, speed: f32) {
-        if !speed.is_nan() {
-            self.glottis.glide = speed.max(0.0);
-        }
-    }
-
-    /// Voicing onset and offset rates, in intensity per second. Defaults are
-    /// the original's slow, singing-like rates; speech wants about `30`.
-    pub fn set_voicing_rates(&mut self, attack: f32, release: f32) {
-        if attack.is_finite() && release.is_finite() {
-            self.glottis.attack = attack.max(0.1);
-            self.glottis.release = release.max(0.1);
-        }
-    }
-
-    /// Restore the original's voicing rates.
-    pub fn reset_voicing_rates(&mut self) {
-        self.glottis.attack = DEFAULT_ATTACK;
-        self.glottis.release = DEFAULT_RELEASE;
-    }
-
-    /// Vocal tract length relative to the model's native tract (`1.0`,
-    /// about 17 cm); `0.7` is a small speaker such as a child. Clamped to
-    /// `0.5‥1.6`. Shorter tracts raise all formants. CPU cost scales with
-    /// `1 / length`.
-    pub fn set_tract_length(&mut self, length: f32) {
-        if !length.is_finite() {
-            return;
-        }
-        let length = length.clamp(0.5, 1.6);
-        if length.to_bits() == self.tract_length.to_bits() {
-            return;
-        }
-        self.tract_length = length;
-        self.internal_rate = INTERNAL_RATE / length;
-        self.step = f64::from(self.internal_rate) / f64::from(self.sample_rate);
-        self.glottis.set_rate(self.internal_rate);
-        self.tract.set_rate(self.internal_rate);
-        self.frication = BandPass::new(1000.0, 0.5, self.internal_rate);
-    }
-
-    /// Vocal tract length (see [`set_tract_length`](Self::set_tract_length)).
-    #[must_use]
-    pub fn tract_length(&self) -> f32 {
-        self.tract_length
-    }
-
-    /// Small random pitch jitter, `1.0` natural (default), `0.0` perfectly
-    /// steady (robotic).
-    pub fn set_jitter(&mut self, amount: f32) {
-        if amount.is_finite() {
-            self.glottis.jitter = amount.clamp(0.0, 5.0);
-        }
-    }
-
-    /// Glottal intensity, `0‥1` (rises while voiced, falls when not).
-    #[must_use]
-    pub fn intensity(&self) -> f32 {
-        self.glottis.intensity
-    }
-
-    // ----- articulation ------------------------------------------------
-
-    /// Tongue body position (clamped to [`TONGUE_INDEX`](crate::TONGUE_INDEX))
-    /// and height (clamped to [`TONGUE_DIAMETER`](crate::TONGUE_DIAMETER)).
-    pub fn set_tongue(&mut self, index: f32, diameter: f32) {
-        if index.is_finite() && diameter.is_finite() {
-            self.tract.set_tongue(index, diameter);
-        }
-    }
-
-    /// Tongue body `(index, diameter)`.
-    #[must_use]
-    pub fn tongue(&self) -> (f32, f32) {
-        (self.tract.tongue_index, self.tract.tongue_diameter)
-    }
-
-    /// Place, move, or release (`None`) a constriction. Slots
-    /// `0..MAX_CONSTRICTIONS`; out-of-range slots are ignored.
-    pub fn set_constriction(&mut self, slot: usize, c: Option<Constriction>) {
-        self.tract.set_constriction(slot, c);
-    }
-
-    /// The live constriction in `slot`.
-    #[must_use]
-    pub fn constriction(&self, slot: usize) -> Option<Constriction> {
-        self.tract.constriction(slot)
-    }
-
-    /// Velum target, `0` (closed, oral) to `1` (open, nasal).
-    pub fn set_velum(&mut self, openness: f32) {
-        if openness.is_finite() {
-            self.tract.set_velum(openness);
-        }
-    }
-
-    /// Current velum openness, `0‥1`.
-    #[must_use]
-    pub fn velum(&self) -> f32 {
-        self.tract.velum_openness()
-    }
-
-    /// Articulator speed multiplier (`1.0` is the original's).
-    pub fn set_articulation_speed(&mut self, factor: f32) {
-        if factor.is_finite() {
-            self.tract.movement_speed = MOVEMENT_SPEED * factor.clamp(0.05, 20.0);
-        }
-    }
-
-    /// Move to an articulation. Uses [`SLOT_MAIN`] and [`SLOT_LIPS`]; leaves
-    /// voicing and pitch alone (see [`Articulation::voiced`]).
-    pub fn articulate(&mut self, a: &Articulation) {
-        if let Some((index, diameter)) = a.tongue {
-            self.set_tongue(index, diameter);
-        }
-        self.tract.set_constriction(SLOT_MAIN, a.constriction);
-        self.tract.set_constriction(SLOT_LIPS, a.lips);
-        self.tract.set_velum(a.velum);
-    }
-
-    /// Move to a phoneme's articulation (see [`articulate`](Self::articulate)).
-    pub fn articulate_phoneme(&mut self, p: Phoneme) {
-        self.articulate(&p.articulation());
-    }
-
-    // ----- inspection --------------------------------------------------
-
-    /// Current oral tract diameters, glottis to lips.
-    #[must_use]
-    pub fn diameters(&self) -> &[f32; N] {
-        &self.tract.diameter
-    }
-
-    /// Diameters the tract is moving towards.
-    #[must_use]
-    pub fn target_diameters(&self) -> &[f32; N] {
-        &self.tract.target
-    }
-
-    /// Nasal tract diameters, velum to nostrils.
-    #[must_use]
-    pub fn nose_diameters(&self) -> &[f32; NOSE_LEN] {
-        &self.tract.nose_diameter
-    }
-
-    /// Recent peak pressure per oral cell (slowly decaying), for display.
-    #[must_use]
-    pub fn amplitudes(&self) -> &[f32; N] {
-        self.tract.amplitudes()
-    }
-
-    /// Recent peak pressure per nasal cell.
-    #[must_use]
-    pub fn nose_amplitudes(&self) -> &[f32; NOSE_LEN] {
-        self.tract.nose_amplitudes()
-    }
-
-    // ----- audio -------------------------------------------------------
-
-    /// Output gain (default `1.0`).
-    pub fn set_gain(&mut self, gain: f32) {
-        if gain.is_finite() {
-            self.gain = gain.max(0.0);
-        }
-    }
-
-    /// One output sample.
-    #[allow(clippy::cast_possible_truncation)]
-    pub fn process(&mut self) -> f32 {
-        while self.frac >= 1.0 {
-            self.prev = self.cur;
-            self.cur = self.internal_sample();
-            self.frac -= 1.0;
-        }
-        let x = self.prev + (self.cur - self.prev) * self.frac as f32;
-        self.frac += self.step;
-
-        // DC blocker: the glottal flow derivative is not quite zero-mean.
-        let y = x - self.dc_x + self.dc_r * self.dc_y;
-        self.dc_x = x;
-        self.dc_y = y;
-        y * self.gain
-    }
-
-    /// Fill `out` with mono samples.
-    pub fn render(&mut self, out: &mut [f32]) {
-        for s in out {
-            *s = self.process();
-        }
-    }
-
-    #[allow(clippy::cast_precision_loss)]
-    fn internal_sample(&mut self) -> f32 {
-        if self.block_pos == 0 {
-            let dt = BLOCK as f32 / self.internal_rate;
-            self.glottis.update_block(dt, &self.simplex);
-            self.tract.update_block(dt);
-        }
-        let lambda1 = self.block_pos as f32 / BLOCK as f32;
-        let lambda2 = (self.block_pos as f32 + 0.5) / BLOCK as f32;
-        self.block_pos = (self.block_pos + 1) % BLOCK;
-
-        let glottal = self
-            .glottis
-            .step(lambda1, self.rng.bipolar(), &self.simplex);
-        let frication = self.frication.process(self.rng.bipolar()) * self.glottis.noise_modulator();
-        let out = self.tract.step(glottal, frication, lambda1)
-            + self.tract.step(glottal, frication, lambda2);
-        let out = out * 0.125;
-        if out.is_finite() {
-            out
-        } else {
-            // Never let a NaN circulate in the waveguide.
-            self.tract.reset_waves();
-            self.glottis.reset();
-            0.0
-        }
-    }
 }
 
 #[cfg(test)]
@@ -424,19 +151,29 @@ mod tests {
     use crate::lpc;
 
     use super::*;
+    use crate::phoneme::Phoneme;
     use crate::tract::Constriction;
     use std::vec;
     use std::vec::Vec;
 
+    /// Renders `seconds` of audio from `t` into a new buffer.
     fn render(t: &mut Trombone, seconds: f32) -> Vec<f32> {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "The tests use short, positive durations. The sample count fits in usize."
+        )]
         let mut buf = vec![0.0; (seconds * t.sample_rate()) as usize];
         t.render(&mut buf);
         buf
     }
 
+    /// Returns the root mean square of `x`.
     fn rms(x: &[f32]) -> f32 {
-        #[allow(clippy::cast_precision_loss)]
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "Test buffers have fewer than 2^24 samples. The length is exact in f32."
+        )]
         let n = x.len() as f32;
         (x.iter().map(|v| v * v).sum::<f32>() / n).sqrt()
     }
@@ -537,6 +274,7 @@ mod tests {
         (f[0], f[1])
     }
 
+    /// F1 and F2 of a sustained vowel with the native tract length.
     fn vowel(p: Phoneme) -> (f32, f32) {
         formants(p, 1.0)
     }
