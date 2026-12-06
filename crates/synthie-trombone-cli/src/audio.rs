@@ -6,6 +6,8 @@ use anyhow::{Context, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use crossbeam_channel::{Receiver, Sender, bounded};
 use synthie::audio::fx::Reverb;
+use synthie::midi::MidiMessage;
+use synthie_trombone::midi::MidiPlayer;
 use synthie_trombone::speech::{Speaker, Utterance};
 use synthie_trombone::{Constriction, MAX_CONSTRICTIONS, N, NOSE_LEN, Trombone, VoiceSettings};
 
@@ -29,6 +31,8 @@ pub enum Cmd {
     Voice(VoiceSettings),
     Speak(Utterance),
     StopSpeaking,
+    /// A three-byte message from a MIDI controller.
+    Midi([u8; 3]),
 }
 
 /// Audio → UI state, sent about 60 times a second. `Copy`, so sending it
@@ -127,6 +131,7 @@ struct Instrument {
 struct Engine {
     voice: Trombone,
     speaker: Speaker,
+    midi: MidiPlayer,
     reverb: Reverb,
     reverb_mix: f32,
     instrument: Instrument,
@@ -187,6 +192,15 @@ impl Engine {
                 let _ = self.trash_tx.try_send(old);
             }
             Cmd::StopSpeaking => self.stop_speaking(),
+            Cmd::Midi(bytes) => {
+                let Some(message) = MidiMessage::parse(&bytes) else {
+                    return;
+                };
+                if matches!(message, MidiMessage::NoteOn { .. }) {
+                    self.stop_speaking();
+                }
+                self.midi.play(&mut self.voice, message);
+            }
         }
     }
 
@@ -273,6 +287,7 @@ pub fn start() -> Result<(cpal::Stream, Link)> {
     let mut engine = Engine {
         voice,
         speaker: Speaker::new(),
+        midi: MidiPlayer::new(),
         reverb,
         reverb_mix: 0.18,
         instrument: Instrument {

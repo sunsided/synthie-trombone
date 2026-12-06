@@ -57,7 +57,6 @@ pub struct App {
     held: Option<char>,
     pub voiced: bool,
 
-    pub tongue: (f32, f32),
     pub tenseness: f32,
     pub vibrato: f32,
     pub wobble: bool,
@@ -94,7 +93,6 @@ impl App {
             note: 45,
             held: None,
             voiced: false,
-            tongue: (12.9, 2.43),
             tenseness: 0.6,
             vibrato: 0.005,
             wobble: false,
@@ -271,7 +269,8 @@ impl App {
     }
 
     fn play_special(&mut self, code: KeyCode) {
-        let (mut i, mut d) = self.tongue;
+        // From the voice's tongue, which MIDI knobs move as well.
+        let (mut i, mut d) = self.snap.tongue;
         match code {
             KeyCode::Tab => {
                 self.mode = Mode::Type;
@@ -397,11 +396,10 @@ impl App {
     }
 
     fn set_tongue(&mut self, i: f32, d: f32) {
-        self.tongue = (
+        self.send(Cmd::Tongue(
             i.clamp(*TONGUE_INDEX.start(), *TONGUE_INDEX.end()),
             d.clamp(*TONGUE_DIAMETER.start(), *TONGUE_DIAMETER.end()),
-        );
-        self.send(Cmd::Tongue(self.tongue.0, self.tongue.1));
+        ));
     }
 
     fn set_tenseness(&mut self, t: f32) {
