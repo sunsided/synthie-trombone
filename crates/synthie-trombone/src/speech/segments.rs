@@ -120,10 +120,17 @@ fn next_phone_is_open(rest: &[Token]) -> bool {
 
 /// Lengthens the last syllable of each phrase: the last vowel before each
 /// pause gets 1.4 times its duration.
+///
+/// Only a vowel between the pause and the pause before it counts. Thus a
+/// phrase without a vowel lengthens nothing, and each vowel is lengthened at
+/// most once. The function makes one pass over `drafts`.
 fn lengthen_phrase_ends(drafts: &mut [Draft]) {
-    for k in 1..drafts.len() {
-        if drafts[k].phoneme == Phoneme::Sil
-            && let Some(v) = drafts[..k].iter().rposition(|d| d.vowel)
+    let mut last_vowel = None;
+    for k in 0..drafts.len() {
+        if drafts[k].vowel {
+            last_vowel = Some(k);
+        } else if drafts[k].phoneme == Phoneme::Sil
+            && let Some(v) = last_vowel.take()
         {
             drafts[v].duration *= 1.4;
         }

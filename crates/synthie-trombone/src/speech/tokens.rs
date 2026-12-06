@@ -2,7 +2,7 @@
 //! punctuation, and turns each one into [`Token`]s.
 
 use super::dictionary::{FUNCTION_WORDS, lookup};
-use super::numbers::number_words;
+use super::numbers::{digit_words, number_words};
 use super::spelling::letter_to_sound;
 use super::{Break, Token, is_vowel};
 use crate::phoneme::Phoneme;
@@ -29,7 +29,8 @@ pub fn phonemize(text: &str) -> Vec<Token> {
             }
             c if c.is_ascii_digit() => {
                 flush_word(&mut word, &mut out);
-                push_number(&read_digits(c, &mut chars), &mut out);
+                let (whole, fraction) = read_number(c, &mut chars);
+                push_number(&whole, &fraction, &mut out);
             }
             _ => {
                 flush_word(&mut word, &mut out);
@@ -74,27 +75,69 @@ fn read_arpabet_span(chars: &mut impl Iterator<Item = char>) -> String {
     span
 }
 
-/// Reads a run of ASCII digits that starts with `first`.
+/// Reads a number that starts with the digit `first`.
 ///
-/// The function stops at the first character that is not a digit and
-/// leaves that character in `chars`.
-fn read_digits(first: char, chars: &mut Peekable<Chars<'_>>) -> String {
-    let mut n = String::from(first);
-    while let Some(&d) = chars.peek() {
-        if d.is_ascii_digit() {
-            n.push(d);
-            chars.next();
-        } else {
-            break;
-        }
+/// Returns the digits of the whole part and the digits after a decimal
+/// point. The second string is empty if the number has no decimal point.
+///
+/// A `,` with exactly three digits after it is a thousands separator: the
+/// function removes it, so `"1,000"` gives `"1000"`. A `.` with a digit
+/// after it is a decimal point. The function stops at the first other
+/// character and leaves that character in `chars`.
+fn read_number(first: char, chars: &mut Peekable<Chars<'_>>) -> (String, String) {
+    let mut whole = String::from(first);
+    take_digits(chars, &mut whole);
+    while is_thousands_separator(chars) {
+        chars.next();
+        take_digits(chars, &mut whole);
     }
 
-    n
+    let mut fraction = String::new();
+    if is_decimal_point(chars) {
+        chars.next();
+        take_digits(chars, &mut fraction);
+    }
+
+    (whole, fraction)
 }
 
-/// Pushes the spelled-out words of the number `digits` to `out`.
-fn push_number(digits: &str, out: &mut Vec<Token>) {
-    for w in number_words(digits).split(' ').filter(|w| !w.is_empty()) {
+/// Moves the ASCII digits at the start of `chars` to `out`.
+fn take_digits(chars: &mut Peekable<Chars<'_>>, out: &mut String) {
+    while let Some(d) = chars.next_if(char::is_ascii_digit) {
+        out.push(d);
+    }
+}
+
+/// Returns `true` if `chars` starts with a `,` and exactly three digits.
+fn is_thousands_separator(chars: &Peekable<Chars<'_>>) -> bool {
+    let mut ahead = chars.clone();
+    ahead.next() == Some(',')
+        && (0..3).all(|_| ahead.next().is_some_and(|c| c.is_ascii_digit()))
+        && !ahead.next().is_some_and(|c| c.is_ascii_digit())
+}
+
+/// Returns `true` if `chars` starts with a `.` and a digit.
+fn is_decimal_point(chars: &Peekable<Chars<'_>>) -> bool {
+    let mut ahead = chars.clone();
+    ahead.next() == Some('.') && ahead.next().is_some_and(|c| c.is_ascii_digit())
+}
+
+/// Pushes the spelled-out words of a number to `out`.
+///
+/// `whole` holds the digits before the decimal point. `fraction` holds the
+/// digits after it, or is empty. The digits after the point are read one by
+/// one: `"3"` and `"14"` give "three point one four".
+fn push_number(whole: &str, fraction: &str, out: &mut Vec<Token>) {
+    push_words(&number_words(whole), out);
+    if !fraction.is_empty() {
+        push_word("point", out);
+        push_words(&digit_words(fraction), out);
+    }
+}
+
+/// Pushes each space-separated word of `words` to `out`.
+fn push_words(words: &str, out: &mut Vec<Token>) {
+    for w in words.split(' ').filter(|w| !w.is_empty()) {
         push_word(w, out);
     }
 }
@@ -115,9 +158,9 @@ fn punctuation_break(c: char) -> Option<Break> {
 ///
 /// A break replaces a word break directly before it. A break directly after
 /// another break is dropped, so runs like `"?!"` or `"..."` keep only the
-/// first one.
+/// first one. A break before the first word is dropped too.
 fn push_break(b: Break, out: &mut Vec<Token>) {
-    if !matches!(out.last(), Some(Token::Break(_))) {
+    if !matches!(out.last(), None | Some(Token::Break(_))) {
         if matches!(out.last(), Some(Token::WordBreak)) {
             out.pop();
         }
@@ -159,7 +202,8 @@ fn push_arpabet(span: &str, out: &mut Vec<Token>) {
 ///
 /// The dictionary has priority over the spelling rules. The first vowel
 /// gets stress, except in function words. Apostrophes at the ends of the
-/// word are removed. A word without letters adds nothing.
+/// word are removed. A word without phonemes adds nothing, not even a word
+/// break.
 fn push_word(word: &str, out: &mut Vec<Token>) {
     let word = word.trim_matches('\'');
     if word.is_empty() {
@@ -171,6 +215,10 @@ fn push_word(word: &str, out: &mut Vec<Token>) {
         Some(p) => (parse_arpabet(p), FUNCTION_WORDS.contains(&word)),
         None => (letter_to_sound(word), false),
     };
+    if phones.is_empty() {
+        return;
+    }
+
     for p in phones {
         out.push(Token::Phone {
             phoneme: p,
@@ -178,7 +226,7 @@ fn push_word(word: &str, out: &mut Vec<Token>) {
         });
     }
 
-    if out.len() > start && !function_word {
+    if !function_word {
         stress_first_vowel(&mut out[start..]);
     }
 

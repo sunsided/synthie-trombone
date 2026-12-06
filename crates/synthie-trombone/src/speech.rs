@@ -258,7 +258,7 @@ impl Speaker {
 }
 
 /// Returns `true` for vowels and diphthongs.
-fn is_vowel(p: Phoneme) -> bool {
+pub(crate) fn is_vowel(p: Phoneme) -> bool {
     matches!(p.manner(), Manner::Vowel | Manner::Diphthong)
 }
 
@@ -330,6 +330,82 @@ mod tests {
             "nine hundred ninety nine million nine hundred ninety nine thousand nine hundred ninety nine"
         );
         assert_ne!(phones("route 66"), vec![]);
+    }
+
+    /// Returns the words that `phonemize(text)` reads, as phonemes per word.
+    fn words(text: &str) -> Vec<Vec<Phoneme>> {
+        let mut words = vec![Vec::new()];
+        for t in phonemize(text) {
+            match t {
+                Token::Phone { phoneme, .. } => words.last_mut().unwrap().push(phoneme),
+                _ => words.push(Vec::new()),
+            }
+        }
+
+        words
+    }
+
+    #[test]
+    fn thousands_separators_are_dropped() {
+        assert_eq!(phones("1,000"), phones("one thousand"));
+        assert_eq!(phones("12,345,678"), phones("12345678"));
+        assert!(
+            !phonemize("1,000")
+                .iter()
+                .any(|t| matches!(t, Token::Break(_)))
+        );
+    }
+
+    #[test]
+    fn a_comma_without_three_digits_is_a_break() {
+        assert_eq!(words("1,00"), words("one, zero zero"));
+        assert_eq!(words("1,0000"), words("one, zero zero zero zero"));
+    }
+
+    #[test]
+    fn decimal_points_are_read_as_point() {
+        assert_eq!(words("3.14"), words("three point one four"));
+        assert_eq!(words("1,000.5"), words("one thousand point five"));
+        assert_eq!(words("3."), words("three."));
+        assert_eq!(words("007"), words("zero zero seven"));
+    }
+
+    #[test]
+    fn words_without_phonemes_add_no_breaks() {
+        assert_eq!(phonemize("ä, ä"), vec![]);
+        assert_eq!(phonemize(", hi"), phonemize("hi"));
+        let breaks = phonemize("a,ä,ä,ä")
+            .into_iter()
+            .filter(|t| matches!(t, Token::Break(_)))
+            .count();
+        assert_eq!(breaks, 1);
+    }
+
+    #[test]
+    fn phrases_without_vowels_do_not_lengthen_earlier_vowels() {
+        let p = Prosody::default();
+        let ow = |text: &str| -> f32 {
+            Utterance::from_text(text, &p)
+                .segments()
+                .iter()
+                .filter(|s| s.phoneme == P::Ow)
+                .map(|s| s.duration)
+                .sum()
+        };
+        assert!((ow("Oh.") - ow("Oh, hm.")).abs() < 1e-6);
+        assert!((ow("Oh.") - ow("Oh, hm, hm, hm.")).abs() < 1e-6);
+    }
+
+    #[test]
+    fn many_phrases_without_vowels_stay_finite() {
+        let mut text = String::from("a");
+        for _ in 0..400 {
+            text.push_str(",b");
+        }
+
+        let u = Utterance::from_text(&text, &Prosody::default());
+        assert!(u.segments().iter().all(|s| s.duration.is_finite()));
+        assert!(u.duration() < 400.0, "{}", u.duration());
     }
 
     #[test]
