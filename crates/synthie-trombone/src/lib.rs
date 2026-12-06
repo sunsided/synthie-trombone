@@ -84,6 +84,8 @@ mod math;
 #[cfg(feature = "alloc")]
 pub mod midi;
 mod noise;
+#[cfg(feature = "midi")]
+pub mod performer;
 mod phoneme;
 mod preset;
 #[cfg(feature = "alloc")]
