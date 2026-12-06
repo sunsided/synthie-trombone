@@ -29,16 +29,10 @@ unused-allowed-license = "allow"
 
 [bans]
 multiple-versions = "warn"
-# Back to "deny" once synthie publishes its live MIDI parser: until then the
-# git dependency on synthie has no version and counts as a wildcard. Giving
-# it one would let crates.io resolve synthie 0.10.1, which lacks `midi`.
-wildcards = "warn"
+wildcards = "deny"
 # Allows version-less path dependencies, but only in unpublished (publish = false) crates.
 allow-wildcard-paths = true
 
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-# synthie's live MIDI parser is unreleased; drop this (and the git dependency
-# in Cargo.toml) once synthie publishes it.
-allow-git = ["https://github.com/sunsided/synthie"]

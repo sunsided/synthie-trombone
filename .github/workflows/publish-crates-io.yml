@@ -41,8 +41,7 @@ jobs:
   crates-io:
     name: publish to crates.io
     needs: verify
-    # Off until the repository variable PUBLISH_CRATES is "true". The crates cannot publish
-    # while synthie is a git dependency.
+    # Off unless the repository variable PUBLISH_CRATES is "true".
     if: vars.PUBLISH_CRATES == 'true'
     runs-on: ubuntu-latest
     environment:
