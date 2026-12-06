@@ -31,6 +31,10 @@ const MAX_JITTER: f32 = 2.0;
 const GLIDE: (f32, f32) = (0.01, 1.0);
 /// Keys remembered for falling back to; older ones are forgotten.
 const MAX_HELD: usize = 16;
+/// Controller number of the All Sound Off channel mode message.
+const ALL_SOUND_OFF: u8 = 120;
+/// Controller number of the All Notes Off channel mode message.
+const ALL_NOTES_OFF: u8 = 123;
 
 /// What the pads articulate, first pad first: bank A vowels, bank B
 /// consonants.
@@ -66,6 +70,7 @@ pub const PADS: [Phoneme; 16] = [
 /// | mod wheel (joystick up/down) | CC 1 | vibrato depth |
 /// | knobs, bank A | CC 70–73 | tongue position, tongue height, tenseness, jitter |
 /// | knobs, bank B | CC 74–77 | tract length, lip opening, nasality, glide speed |
+/// | panic | CC 120, CC 123 | releases all keys and the pedal, and stops the note |
 /// | pads, bank A | notes 36–43, channel 10 | vowels `IY IH EH AE AA AO UW ER` |
 /// | pads, bank B | notes 44–51, channel 10 | consonants `B D G M N NG L S`, held while the pad is down |
 ///
@@ -144,6 +149,7 @@ impl MidiPlayer {
                 match controller {
                     MOD_WHEEL => voice.set_vibrato(amount * MAX_VIBRATO, VIBRATO_HZ),
                     SUSTAIN => self.set_sustain(voice, value >= 64),
+                    ALL_SOUND_OFF | ALL_NOTES_OFF => self.all_notes_off(voice),
                     _ => self.turn_knob(voice, controller, amount),
                 }
             }
@@ -198,6 +204,17 @@ impl MidiPlayer {
             self.sustained = false;
             voice.note_off();
         }
+    }
+
+    /// Releases all keys and the pedal, and stops the note.
+    ///
+    /// All Sound Off (CC 120) and All Notes Off (CC 123) call this. A
+    /// controller sends them to clear a note that sticks.
+    fn all_notes_off(&mut self, voice: &mut Trombone) {
+        self.len = 0;
+        self.sustain = false;
+        self.sustained = false;
+        voice.note_off();
     }
 
     /// Set the voice to the current key plus the bend.
@@ -326,6 +343,20 @@ mod tests {
         assert!(voice.is_voiced());
         send(&mut voice, &mut player, &[0xB0, SUSTAIN, 0]);
         assert!(!voice.is_voiced());
+    }
+
+    #[test]
+    fn all_notes_off_stops_a_held_and_sustained_note() {
+        for controller in [ALL_SOUND_OFF, ALL_NOTES_OFF] {
+            let (mut voice, mut player) = setup();
+            send(&mut voice, &mut player, &[0xB0, SUSTAIN, 127]);
+            send(&mut voice, &mut player, &[0x90, 60, 100]);
+            send(&mut voice, &mut player, &[0xB0, controller, 0]);
+            assert!(!voice.is_voiced(), "CC {controller} stops the note");
+            send(&mut voice, &mut player, &[0x90, 62, 100]);
+            send(&mut voice, &mut player, &[0x80, 62, 0]);
+            assert!(!voice.is_voiced(), "CC {controller} releases the pedal");
+        }
     }
 
     #[test]
