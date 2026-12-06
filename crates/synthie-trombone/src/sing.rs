@@ -11,7 +11,7 @@
 use crate::midi::Track;
 use crate::phoneme::{Articulation, Manner, Phoneme};
 use crate::preset::VoiceSettings;
-use crate::speech::{Segment, Token, Utterance, phonemize};
+use crate::speech::{Segment, Token, Utterance, is_vowel, phonemize};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -265,11 +265,6 @@ fn is_melisma(s: Option<&str>) -> bool {
             t.is_empty() || matches!(t, "-" | "_" | "+" | "~")
         }
     }
-}
-
-/// Returns `true` if `p` is a vowel or a diphthong.
-fn is_vowel(p: Phoneme) -> bool {
-    matches!(p.manner(), Manner::Vowel | Manner::Diphthong)
 }
 
 /// A sung syllable: consonants before the vowel, the vowel(s), consonants
