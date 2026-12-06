@@ -230,7 +230,8 @@ fn text(bytes: &[u8]) -> String {
 ///
 /// # Errors
 ///
-/// See [`MidiError`].
+/// See [`MidiError`]. A malformed event in any `MTrk` chunk fails the whole
+/// parse, also when other tracks are valid.
 pub fn parse(data: &[u8]) -> Result<MidiFile, MidiError> {
     let mut r = Reader::new(data);
     let ppq = read_header(&mut r)?;

@@ -321,6 +321,14 @@ mod tests {
             "one thousand nine hundred eighty four"
         );
         assert_eq!(number_words("007").trim(), "zero zero seven");
+        assert_eq!(
+            number_words("1234567").trim(),
+            "one million two hundred thirty four thousand five hundred sixty seven"
+        );
+        assert_eq!(
+            number_words("999999999").trim(),
+            "nine hundred ninety nine million nine hundred ninety nine thousand nine hundred ninety nine"
+        );
         assert_ne!(phones("route 66"), vec![]);
     }
 
