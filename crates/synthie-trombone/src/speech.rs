@@ -267,6 +267,7 @@ mod tests {
     use super::numbers::number_words;
     use super::*;
     use Phoneme as P;
+    use alloc::string::String;
     use alloc::vec;
 
     /// Returns only the phonemes of `phonemize(text)`, without breaks or
