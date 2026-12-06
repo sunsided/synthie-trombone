@@ -9,7 +9,7 @@
 //! notes without a syllable carry the previous vowel to a new pitch.
 
 use crate::midi::Track;
-use crate::phoneme::{Manner, Phoneme};
+use crate::phoneme::{Articulation, Manner, Phoneme};
 use crate::preset::VoiceSettings;
 use crate::speech::{Segment, Token, Utterance, phonemize};
 use alloc::string::String;
@@ -58,7 +58,6 @@ impl Default for SingOptions {
 /// The melody of a MIDI track: one note at a time (the highest when notes
 /// overlap), each with the lyric that starts with it.
 #[must_use]
-#[allow(clippy::cast_possible_truncation)]
 pub fn melody(track: &Track) -> Vec<SungNote> {
     melody_with(track, &MelodyOptions::default())
 }
@@ -74,7 +73,6 @@ pub struct MelodyOptions {
 /// together the highest wins, and a note that starts underneath a higher
 /// note still sounding is accompaniment, not melody.
 #[must_use]
-#[allow(clippy::cast_possible_truncation)]
 pub fn melody_with(track: &Track, options: &MelodyOptions) -> Vec<SungNote> {
     let mut notes: Vec<SungNote> = Vec::new();
     for n in &track.notes {
@@ -255,6 +253,10 @@ fn auto_split(word: &str) -> Vec<String> {
         .collect()
 }
 
+/// Returns `true` if the syllable `s` continues the previous vowel.
+///
+/// That is the case for no syllable, and for a syllable that is empty or a
+/// lone `-`, `_`, `+` or `~` after word separators are removed.
 fn is_melisma(s: Option<&str>) -> bool {
     match s {
         None => true,
@@ -265,6 +267,7 @@ fn is_melisma(s: Option<&str>) -> bool {
     }
 }
 
+/// Returns `true` if `p` is a vowel or a diphthong.
 fn is_vowel(p: Phoneme) -> bool {
     matches!(p.manner(), Manner::Vowel | Manner::Diphthong)
 }
@@ -273,16 +276,40 @@ fn is_vowel(p: Phoneme) -> bool {
 /// after, sung over one or more notes.
 #[derive(Debug, Default)]
 struct Syllable {
+    /// Consonants before the vowel, in order.
     onset: Vec<Phoneme>,
+    /// The vowels. Empty only for a word without a voiced sound.
     nucleus: Vec<Phoneme>,
+    /// Consonants after the vowel, in order.
     coda: Vec<Phoneme>,
     /// (start, duration, key) per note, the first carrying the syllable.
     notes: Vec<(f64, f64, f32)>,
 }
 
+/// One sung syllable of a word, before phonemization.
+struct WordPart {
+    /// Index of the note that carries the syllable.
+    note: usize,
+    /// The syllable letters, without word separators and hyphens.
+    letters: String,
+    /// Indices of the melisma notes that hold this syllable.
+    melisma: Vec<usize>,
+}
+
 /// Group notes into words and syllables, and give every syllable its
 /// phonemes.
 fn syllables(notes: &[SungNote]) -> Vec<Syllable> {
+    words(notes)
+        .iter()
+        .flat_map(|word| word_syllables(word, notes))
+        .collect()
+}
+
+/// Groups the notes into words of syllables.
+///
+/// Melisma notes attach to the syllable before them. Melisma notes before
+/// the first syllable are dropped.
+fn words(notes: &[SungNote]) -> Vec<Vec<WordPart>> {
     // Karaoke files mark word ends with spaces; others with hyphens only.
     let spaced = notes
         .iter()
@@ -291,102 +318,162 @@ fn syllables(notes: &[SungNote]) -> Vec<Syllable> {
 
     // Words: runs of (note index, syllable text), melisma notes attached
     // to the syllable before them.
-    let mut words: Vec<Vec<(usize, String, Vec<usize>)>> = Vec::new();
+    let mut words: Vec<Vec<WordPart>> = Vec::new();
     let mut continues = false;
     for (i, n) in notes.iter().enumerate() {
         let syl = n.syllable.as_deref();
         if is_melisma(syl) {
             if let Some(last) = words.last_mut().and_then(|w| w.last_mut()) {
-                last.2.push(i);
+                last.melisma.push(i);
             }
+
             continue;
         }
+
         let raw = syl.unwrap_or_default();
-        let starts_word = raw.starts_with(|c: char| c.is_whitespace() || c == '/' || c == '\\');
+        let starts_word = raw.starts_with(is_word_separator);
         if words.is_empty() || !continues || (spaced && starts_word) {
             words.push(Vec::new());
         }
-        let trimmed = raw.trim_matches(|c: char| c.is_whitespace() || c == '/' || c == '\\');
-        continues = if spaced {
-            !raw.ends_with(char::is_whitespace) && !trimmed.ends_with(['.', ',', '!', '?'])
-        } else {
-            trimmed.ends_with('-')
-        };
+
+        let trimmed = raw.trim_matches(is_word_separator);
+        continues = continues_word(raw, trimmed, spaced);
         let letters = String::from(trimmed.trim_end_matches('-'));
-        words
-            .last_mut()
-            .expect("pushed above")
-            .push((i, letters, Vec::new()));
+        words.last_mut().expect("pushed above").push(WordPart {
+            note: i,
+            letters,
+            melisma: Vec::new(),
+        });
     }
 
-    let mut out = Vec::new();
-    for word in words {
-        let text: String = word.iter().map(|(_, s, _)| s.as_str()).collect();
-        let phones: Vec<Phoneme> = phonemize(&text)
-            .into_iter()
-            .filter_map(|t| match t {
-                Token::Phone { phoneme, .. } => Some(phoneme),
-                _ => None,
-            })
-            .collect();
-        let k = word.len();
-        let vowels: Vec<usize> = (0..phones.len()).filter(|&i| is_vowel(phones[i])).collect();
-        let mut sylls: Vec<Syllable> = (0..k).map(|_| Syllable::default()).collect();
+    words
+}
 
-        if vowels.is_empty() {
-            // "Hm", "mm": hum the last voiced sound.
-            if let Some(&p) = phones.iter().rev().find(|p| p.is_voiced()) {
-                sylls[0].nucleus.push(p);
-            }
+/// Returns `true` for characters that separate words in lyrics: whitespace,
+/// `/` and `\`.
+fn is_word_separator(c: char) -> bool {
+    c.is_whitespace() || c == '/' || c == '\\'
+}
+
+/// Returns `true` if the word goes on after the syllable `raw`.
+///
+/// `trimmed` is `raw` without word separators at the two ends. If `spaced`
+/// is `true`, trailing whitespace or a sentence mark ends the word.
+/// Otherwise, only a trailing `-` continues the word.
+fn continues_word(raw: &str, trimmed: &str, spaced: bool) -> bool {
+    if spaced {
+        !raw.ends_with(char::is_whitespace) && !trimmed.ends_with(['.', ',', '!', '?'])
+    } else {
+        trimmed.ends_with('-')
+    }
+}
+
+/// Phonemizes one word and gives each sung syllable its phonemes and notes.
+///
+/// Returns one [`Syllable`] per part of `word`.
+fn word_syllables(word: &[WordPart], notes: &[SungNote]) -> Vec<Syllable> {
+    let text: String = word.iter().map(|part| part.letters.as_str()).collect();
+    let phones: Vec<Phoneme> = phonemize(&text)
+        .into_iter()
+        .filter_map(|t| match t {
+            Token::Phone { phoneme, .. } => Some(phoneme),
+            _ => None,
+        })
+        .collect();
+    let mut sylls = assign_phonemes(&phones, word.len());
+
+    for (s, part) in sylls.iter_mut().zip(word) {
+        for &n in core::iter::once(&part.note).chain(&part.melisma) {
+            let note = &notes[n];
+            s.notes.push((note.start, note.duration, note.key));
+        }
+    }
+
+    sylls
+}
+
+/// Spreads the phonemes of one word over `k` syllables.
+///
+/// `k` is at least 1. The returned syllables have no notes yet.
+fn assign_phonemes(phones: &[Phoneme], k: usize) -> Vec<Syllable> {
+    let vowels: Vec<usize> = (0..phones.len()).filter(|&i| is_vowel(phones[i])).collect();
+    let mut sylls: Vec<Syllable> = (0..k).map(|_| Syllable::default()).collect();
+
+    if vowels.is_empty() {
+        // "Hm", "mm": hum the last voiced sound.
+        if let Some(&p) = phones.iter().rev().find(|p| p.is_voiced()) {
+            sylls[0].nucleus.push(p);
+        }
+    } else {
+        let owner = assign_vowels(&mut sylls, phones, &vowels);
+        assign_consonants(&mut sylls, phones, &vowels, &owner);
+    }
+
+    sylls
+}
+
+/// Spreads the vowels over the syllables and returns the syllable index of
+/// each vowel.
+///
+/// `vowels` holds the indices of the vowels in `phones`. It is not empty.
+/// Syllables without a vowel of their own sustain the previous vowel.
+fn assign_vowels(sylls: &mut [Syllable], phones: &[Phoneme], vowels: &[usize]) -> Vec<usize> {
+    let k = sylls.len();
+
+    // Nuclei per syllable: spread the vowels over the sung syllables.
+    let v = vowels.len();
+    let mut owner = alloc::vec![0usize; v];
+    for (j, o) in owner.iter_mut().enumerate() {
+        *o = (j * k / v).min(k - 1);
+    }
+
+    for (j, &vi) in vowels.iter().enumerate() {
+        sylls[owner[j]].nucleus.push(phones[vi]);
+    }
+
+    // Syllables without a vowel of their own sustain the previous one.
+    for s in 1..k {
+        if sylls[s].nucleus.is_empty() {
+            let prev = *sylls[s - 1].nucleus.last().expect("first has a vowel");
+            sylls[s].nucleus.push(prev);
+        }
+    }
+
+    owner
+}
+
+/// Gives the consonants of a word to the onsets and codas of its syllables.
+///
+/// `vowels` holds the indices of the vowels in `phones`. It is not empty.
+/// `owner` holds the syllable index of each vowel.
+fn assign_consonants(
+    sylls: &mut [Syllable],
+    phones: &[Phoneme],
+    vowels: &[usize],
+    owner: &[usize],
+) {
+    // Consonants: before the first vowel → onset of the first
+    // syllable; after the last → coda of its owner; between two
+    // vowels of different syllables: one consonant goes to the next
+    // onset, a cluster leaves its first consonant behind.
+    let v = vowels.len();
+    sylls[owner[0]]
+        .onset
+        .extend(phones[..vowels[0]].iter().copied());
+    for j in 0..v {
+        let from = vowels[j] + 1;
+        let to = vowels.get(j + 1).copied().unwrap_or(phones.len());
+        let cons = &phones[from..to];
+        if j + 1 == v || owner[j] == owner[j + 1] {
+            sylls[owner[j]].coda.extend(cons.iter().copied());
         } else {
-            // Nuclei per syllable: spread the vowels over the sung syllables.
-            let v = vowels.len();
-            let mut owner = alloc::vec![0usize; v];
-            for (j, o) in owner.iter_mut().enumerate() {
-                *o = (j * k / v).min(k - 1);
-            }
-            for (j, &vi) in vowels.iter().enumerate() {
-                sylls[owner[j]].nucleus.push(phones[vi]);
-            }
-            // Syllables without a vowel of their own sustain the previous one.
-            for s in 1..k {
-                if sylls[s].nucleus.is_empty() {
-                    let prev = *sylls[s - 1].nucleus.last().expect("first has a vowel");
-                    sylls[s].nucleus.push(prev);
-                }
-            }
-            // Consonants: before the first vowel → onset of the first
-            // syllable; after the last → coda of its owner; between two
-            // vowels of different syllables: one consonant goes to the next
-            // onset, a cluster leaves its first consonant behind.
-            sylls[owner[0]]
+            let split = usize::from(cons.len() >= 2);
+            sylls[owner[j]].coda.extend(cons[..split].iter().copied());
+            sylls[owner[j + 1]]
                 .onset
-                .extend(phones[..vowels[0]].iter().copied());
-            for j in 0..v {
-                let from = vowels[j] + 1;
-                let to = vowels.get(j + 1).copied().unwrap_or(phones.len());
-                let cons = &phones[from..to];
-                if j + 1 == v || owner[j] == owner[j + 1] {
-                    sylls[owner[j]].coda.extend(cons.iter().copied());
-                } else {
-                    let split = usize::from(cons.len() >= 2);
-                    sylls[owner[j]].coda.extend(cons[..split].iter().copied());
-                    sylls[owner[j + 1]]
-                        .onset
-                        .extend(cons[split..].iter().copied());
-                }
-            }
+                .extend(cons[split..].iter().copied());
         }
-
-        for (s, (i, _, melisma)) in sylls.iter_mut().zip(&word) {
-            for &n in core::iter::once(i).chain(melisma) {
-                let note = &notes[n];
-                s.notes.push((note.start, note.duration, note.key));
-            }
-        }
-        out.extend(sylls);
     }
-    out
 }
 
 /// Typical length of a consonant in a sung syllable, in seconds.
@@ -407,10 +494,16 @@ fn consonant_length(p: Phoneme) -> f32 {
 
 /// A syllable's absolute timeline: onset start, vowel start (the beat),
 /// coda start, end.
+///
+/// All times are in seconds on the tempo-scaled note time line.
 struct Plan {
+    /// Start of the first onset consonant.
     onset_start: f64,
+    /// Start of the vowel: the start of the first note.
     beat: f64,
+    /// Start of the first coda consonant.
     coda_start: f64,
+    /// End of the syllable.
     end: f64,
 }
 
@@ -425,18 +518,46 @@ pub fn compile(notes: &[SungNote], voice: &VoiceSettings, options: &SingOptions)
 /// at `t / options.tempo + offset` seconds into the rendered audio. Use it to
 /// play an accompaniment in step with the voice.
 #[must_use]
-#[allow(
-    clippy::too_many_lines,
-    clippy::cast_possible_truncation,
-    clippy::cast_precision_loss
-)]
 pub fn compile_timed(
     notes: &[SungNote],
     voice: &VoiceSettings,
     options: &SingOptions,
 ) -> (Utterance, f64) {
+    let sylls = syllables(&scale_notes(notes, options));
+    if sylls.is_empty() {
+        return (Utterance::default(), f64::from(options.lead_in));
+    }
+
+    let plans = plan(&sylls);
+    let start = plans
+        .iter()
+        .map(|p| p.onset_start)
+        .fold(f64::INFINITY, f64::min);
+    let offset = f64::from(options.lead_in) - start;
+
+    let mut writer = SegmentWriter {
+        segments: Vec::new(),
+        cursor: 0.0,
+        last_hz: crate::midi_to_hz(sylls[0].notes[0].2),
+        tense: voice.tenseness.clamp(0.0, 1.0),
+        nasality: voice.nasality.clamp(0.0, 1.0),
+    };
+    for (s, p) in sylls.iter().zip(&plans) {
+        writer.sing_syllable(s, p, offset, options.portamento);
+    }
+
+    // Let the last sound ring out briefly.
+    writer.rest(writer.cursor + 0.15);
+
+    (Utterance::from_segments(writer.segments), offset)
+}
+
+/// Applies the tempo factor and the transposition of `options` to `notes`.
+///
+/// The tempo factor is clamped to `0.1..=10`.
+fn scale_notes(notes: &[SungNote], options: &SingOptions) -> Vec<SungNote> {
     let tempo = f64::from(options.tempo.clamp(0.1, 10.0));
-    let scaled: Vec<SungNote> = notes
+    notes
         .iter()
         .map(|n| SungNote {
             start: n.start / tempo,
@@ -444,29 +565,33 @@ pub fn compile_timed(
             key: n.key + options.transpose,
             syllable: n.syllable.clone(),
         })
-        .collect();
-    let sylls = syllables(&scaled);
-    if sylls.is_empty() {
-        return (Utterance::default(), f64::from(options.lead_in));
-    }
+        .collect()
+}
 
-    let hz = |key: f32| crate::midi_to_hz(key);
-    let tense = voice.tenseness.clamp(0.0, 1.0);
-    let nasality = voice.nasality.clamp(0.0, 1.0);
+/// Total typical length of the consonants `ps`, in seconds.
+fn consonants_length(ps: &[Phoneme]) -> f64 {
+    ps.iter().map(|&p| f64::from(consonant_length(p))).sum()
+}
 
-    let len = |ps: &[Phoneme]| -> f64 { ps.iter().map(|&p| f64::from(consonant_length(p))).sum() };
+/// Makes the timeline of each syllable.
+///
+/// Onsets start before the beat, so that the vowel lands on it. A syllable
+/// ends where the next onset starts. The coda takes at most 40 % of the
+/// vowel time.
+fn plan(sylls: &[Syllable]) -> Vec<Plan> {
     let mut plans: Vec<Plan> = sylls
         .iter()
         .map(|s| {
             let beat = s.notes[0].0;
             Plan {
-                onset_start: beat - len(&s.onset),
+                onset_start: beat - consonants_length(&s.onset),
                 beat,
                 coda_start: 0.0,
                 end: s.notes.last().map_or(beat, |last| last.0 + last.1),
             }
         })
         .collect();
+
     for i in 0..plans.len() {
         // A syllable ends where the next one's onset begins.
         if let Some(next_onset) = plans.get(i + 1).map(|p| p.onset_start) {
@@ -478,227 +603,229 @@ pub fn compile_timed(
                 plans[i + 1].onset_start = floor.min(next_beat);
             }
         }
+
         // Coda at the end, leaving the vowel at least 60 % of the note.
-        let coda = len(&sylls[i].coda);
+        let coda = consonants_length(&sylls[i].coda);
         let room = (plans[i].end - plans[i].beat) * 0.4;
         plans[i].coda_start = plans[i].end - coda.min(room.max(0.0));
     }
 
-    let start = plans
-        .iter()
-        .map(|p| p.onset_start)
-        .fold(f64::INFINITY, f64::min);
-    let offset = f64::from(options.lead_in) - start;
+    plans
+}
 
-    let mut segments: Vec<Segment> = Vec::new();
-    let mut cursor = 0.0f64;
-    let mut last_hz = hz(sylls[0].notes[0].2);
+/// The articulation of `ph`, with the tongue position `tongue` if the
+/// phoneme does not set one.
+fn with_tongue(ph: Phoneme, tongue: Option<(f32, f32)>) -> Articulation {
+    let mut a = ph.articulation();
+    if a.tongue.is_none() {
+        a.tongue = tongue;
+    }
 
-    let push = |segments: &mut Vec<Segment>,
-                cursor: &mut f64,
-                until: f64,
-                phoneme: Phoneme,
-                articulation: crate::phoneme::Articulation,
-                voiced: bool,
-                pitch: (f32, f32)| {
-        let duration = (until - *cursor) as f32;
+    a
+}
+
+/// Writes the segments of a sung utterance, one after the other.
+struct SegmentWriter {
+    /// The segments so far.
+    segments: Vec<Segment>,
+    /// End of the last segment, in seconds from the start of the utterance.
+    cursor: f64,
+    /// Pitch of the last sung note, in Hz.
+    last_hz: f32,
+    /// Default glottal tenseness, from 0 to 1.
+    tense: f32,
+    /// Minimum velum openness of vowels and approximants, from 0 to 1.
+    nasality: f32,
+}
+
+impl SegmentWriter {
+    /// Adds a segment from the cursor to `until` and moves the cursor there.
+    ///
+    /// If the segment is 0.5 ms or shorter, it is dropped and the cursor
+    /// does not move.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "Segment lengths are a few seconds. f32 precision is enough for them."
+    )]
+    fn push(
+        &mut self,
+        until: f64,
+        phoneme: Phoneme,
+        articulation: Articulation,
+        voiced: bool,
+        pitch: (f32, f32),
+    ) {
+        let duration = (until - self.cursor) as f32;
         if duration <= 0.0005 {
             return;
         }
+
         let mut articulation = articulation;
         if is_vowel(phoneme) || phoneme.manner() == Manner::Approximant {
-            articulation.velum = articulation.velum.max(nasality);
+            articulation.velum = articulation.velum.max(self.nasality);
         }
-        segments.push(Segment {
+
+        self.segments.push(Segment {
             phoneme,
             articulation,
             duration,
             pitch,
-            tenseness: articulation.tenseness.unwrap_or(tense),
+            tenseness: articulation.tenseness.unwrap_or(self.tense),
             voiced,
         });
-        *cursor = until;
-    };
+        self.cursor = until;
+    }
 
-    for (s, p) in sylls.iter().zip(&plans) {
-        let note_hz = hz(s.notes[0].2);
+    /// Adds silence until `until`, at the last pitch.
+    fn rest(&mut self, until: f64) {
+        let hz = self.last_hz;
+        self.push(
+            until,
+            Phoneme::Sil,
+            Phoneme::Sil.articulation(),
+            false,
+            (hz, hz),
+        );
+    }
+
+    /// Sings one syllable: the rest before it, the onset, the vowels over
+    /// all its notes, and the coda.
+    ///
+    /// `offset` moves the plan times to utterance times, in seconds.
+    /// `portamento` is the pitch slide time in seconds.
+    fn sing_syllable(&mut self, s: &Syllable, p: &Plan, offset: f64, portamento: f32) {
+        let note_hz = crate::midi_to_hz(s.notes[0].2);
         let tongue = s.nucleus.first().and_then(|v| v.articulation().tongue);
-        let with_tongue = |ph: Phoneme| {
-            let mut a = ph.articulation();
-            if a.tongue.is_none() {
-                a.tongue = tongue;
-            }
-            a
-        };
 
         // Rest before this syllable.
         let onset_start = p.onset_start + offset;
-        if onset_start > cursor + 0.001 {
-            push(
-                &mut segments,
-                &mut cursor,
-                onset_start,
-                Phoneme::Sil,
-                Phoneme::Sil.articulation(),
-                false,
-                (last_hz, last_hz),
-            );
+        if onset_start > self.cursor + 0.001 {
+            self.rest(onset_start);
         }
 
         // Onset consonants, squeezed into the time before the beat.
-        let beat = p.beat + offset;
-        let total = len(&s.onset).max(1e-6);
-        let span = (beat - cursor).max(0.0);
-        for (k, &c) in s.onset.iter().enumerate() {
-            let share = f64::from(consonant_length(c)) / total * span;
-            let until = if k + 1 == s.onset.len() {
-                beat
-            } else {
-                cursor + share
-            };
-            let voiced = c.is_voiced();
-            push(
-                &mut segments,
-                &mut cursor,
-                until,
-                c,
-                with_tongue(c),
-                voiced,
-                (note_hz, note_hz),
-            );
-        }
+        self.consonants(&s.onset, p.beat + offset, note_hz, tongue);
 
         // The vowel over every note of the syllable; a diphthong glides in
         // the last quarter of the syllable.
-        let coda_start = p.coda_start + offset;
+        self.nucleus(s, p.coda_start + offset, offset, portamento, tongue);
+
+        // Coda consonants close the note.
+        let hz = self.last_hz;
+        self.consonants(&s.coda, p.end + offset, hz, tongue);
+    }
+
+    /// Fits the consonants `cons` between the cursor and `end`, in
+    /// proportion to their typical lengths, at the pitch `hz`.
+    fn consonants(&mut self, cons: &[Phoneme], end: f64, hz: f32, tongue: Option<(f32, f32)>) {
+        let total = consonants_length(cons).max(1e-6);
+        let span = (end - self.cursor).max(0.0);
+        for (k, &c) in cons.iter().enumerate() {
+            let share = f64::from(consonant_length(c)) / total * span;
+            let until = if k + 1 == cons.len() {
+                end
+            } else {
+                self.cursor + share
+            };
+            self.push(until, c, with_tongue(c, tongue), c.is_voiced(), (hz, hz));
+        }
+    }
+
+    /// Sings the nucleus of `s` over each of its notes, until `coda_start`.
+    ///
+    /// If `portamento` is above 0, each pitch change starts with a slide.
+    /// A syllable without a nucleus stays silent.
+    fn nucleus(
+        &mut self,
+        s: &Syllable,
+        coda_start: f64,
+        offset: f64,
+        portamento: f32,
+        tongue: Option<(f32, f32)>,
+    ) {
         let nuclei = s.nucleus.len().max(1);
         for (n, &(nstart, ndur, key)) in s.notes.iter().enumerate() {
-            let target = hz(key);
-            let note_end = if n + 1 == s.notes.len() {
+            let target = crate::midi_to_hz(key);
+            let last_note = n + 1 == s.notes.len();
+            let note_end = if last_note {
                 coda_start
             } else {
                 (nstart + ndur + offset).min(coda_start)
             };
+
             // Slide into the new pitch, then hold it.
-            if options.portamento > 0.0 && (target - last_hz).abs() > 0.5 {
-                let slide_end = (cursor + f64::from(options.portamento)).min(note_end);
+            if portamento > 0.0 && (target - self.last_hz).abs() > 0.5 {
+                let slide_end = (self.cursor + f64::from(portamento)).min(note_end);
                 let v = s.nucleus.first().copied().unwrap_or(Phoneme::Ax);
-                push(
-                    &mut segments,
-                    &mut cursor,
+                let from_hz = self.last_hz;
+                self.push(
                     slide_end,
                     v,
-                    with_tongue(v),
+                    with_tongue(v, tongue),
                     true,
-                    (last_hz, target),
+                    (from_hz, target),
                 );
             }
-            let span = (note_end - cursor).max(0.0);
+
             if s.nucleus.is_empty() {
                 // Nothing to sing on (a word of unvoiced consonants): keep quiet.
                 let sil = Phoneme::Sil;
-                push(
-                    &mut segments,
-                    &mut cursor,
-                    note_end,
-                    sil,
-                    sil.articulation(),
-                    false,
-                    (target, target),
-                );
-                last_hz = target;
-                continue;
-            }
-            // The nucleus vowels that fall on this note (at least one).
-            let from = (n * nuclei / s.notes.len()).min(nuclei - 1);
-            let to = ((n + 1) * nuclei / s.notes.len()).clamp(from + 1, nuclei);
-            let vowels = &s.nucleus[from..to];
-            let each = span / vowels.len() as f64;
-            for (k, &v) in vowels.iter().enumerate() {
-                let until = if k + 1 == vowels.len() {
-                    note_end
-                } else {
-                    cursor + each
-                };
-                let last_note = n + 1 == s.notes.len() && k + 1 == vowels.len();
-                match v.glide() {
-                    Some((_, to_vowel)) if last_note => {
-                        let hold = cursor + (until - cursor) * 0.75;
-                        push(
-                            &mut segments,
-                            &mut cursor,
-                            hold,
-                            v,
-                            v.articulation(),
-                            true,
-                            (target, target),
-                        );
-                        push(
-                            &mut segments,
-                            &mut cursor,
-                            until,
-                            v,
-                            to_vowel.articulation(),
-                            true,
-                            (target, target),
-                        );
-                    }
-                    _ => {
-                        let a = if is_vowel(v) {
-                            v.articulation()
-                        } else {
-                            with_tongue(v)
-                        };
-                        push(
-                            &mut segments,
-                            &mut cursor,
-                            until,
-                            v,
-                            a,
-                            v.is_voiced(),
-                            (target, target),
-                        );
-                    }
-                }
-            }
-            last_hz = target;
-        }
-
-        // Coda consonants close the note.
-        let end = p.end + offset;
-        let total = len(&s.coda).max(1e-6);
-        let span = (end - cursor).max(0.0);
-        for (k, &c) in s.coda.iter().enumerate() {
-            let share = f64::from(consonant_length(c)) / total * span;
-            let until = if k + 1 == s.coda.len() {
-                end
+                self.push(note_end, sil, sil.articulation(), false, (target, target));
             } else {
-                cursor + share
-            };
-            push(
-                &mut segments,
-                &mut cursor,
-                until,
-                c,
-                with_tongue(c),
-                c.is_voiced(),
-                (last_hz, last_hz),
-            );
+                // The nucleus vowels that fall on this note (at least one).
+                let from = (n * nuclei / s.notes.len()).min(nuclei - 1);
+                let to = ((n + 1) * nuclei / s.notes.len()).clamp(from + 1, nuclei);
+                self.vowels(&s.nucleus[from..to], note_end, target, last_note, tongue);
+            }
+
+            self.last_hz = target;
         }
     }
 
-    // Let the last sound ring out briefly.
-    let tail = cursor + 0.15;
-    push(
-        &mut segments,
-        &mut cursor,
-        tail,
-        Phoneme::Sil,
-        Phoneme::Sil.articulation(),
-        false,
-        (last_hz, last_hz),
-    );
-    (Utterance::from_segments(segments), offset)
+    /// Shares the time until `note_end` equally between `vowels`, at the
+    /// pitch `target` in Hz.
+    ///
+    /// If `last_note` is `true`, a diphthong at the end glides to its second
+    /// vowel in the last quarter of its time.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "A note holds only a few vowels. The count is exact in f64."
+    )]
+    fn vowels(
+        &mut self,
+        vowels: &[Phoneme],
+        note_end: f64,
+        target: f32,
+        last_note: bool,
+        tongue: Option<(f32, f32)>,
+    ) {
+        let span = (note_end - self.cursor).max(0.0);
+        let each = span / vowels.len() as f64;
+        for (k, &v) in vowels.iter().enumerate() {
+            let last_vowel = k + 1 == vowels.len();
+            let until = if last_vowel {
+                note_end
+            } else {
+                self.cursor + each
+            };
+
+            match v.glide() {
+                Some((_, to_vowel)) if last_note && last_vowel => {
+                    let hold = self.cursor + (until - self.cursor) * 0.75;
+                    self.push(hold, v, v.articulation(), true, (target, target));
+                    self.push(until, v, to_vowel.articulation(), true, (target, target));
+                }
+                _ => {
+                    let a = if is_vowel(v) {
+                        v.articulation()
+                    } else {
+                        with_tongue(v, tongue)
+                    };
+                    self.push(until, v, a, v.is_voiced(), (target, target));
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -712,6 +839,7 @@ mod tests {
     use crate::{Preset, Trombone};
     use alloc::vec;
 
+    /// A note with the syllable `syl`. An empty `syl` gives no syllable.
     fn note(start: f64, duration: f64, key: f32, syl: &str) -> SungNote {
         SungNote {
             start,
@@ -725,6 +853,7 @@ mod tests {
         }
     }
 
+    /// The voice settings that the tests sing with.
     fn voice() -> VoiceSettings {
         Preset::Android.settings()
     }
@@ -925,7 +1054,11 @@ mod tests {
         let mut v = Trombone::new(16_000.0);
         Speaker::prepare(&mut v);
         Preset::Android.settings().apply(&mut v);
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "The utterance is a few seconds long and not negative. The sample count fits in usize."
+        )]
         let mut buf = vec![0.0; ((u.duration() + 0.2) * 16_000.0) as usize];
         speaker.speak(u);
         speaker.render(&mut v, &mut buf);
