@@ -420,7 +420,14 @@ mod tests {
             .expect("non-empty lag range");
 
         let (before, peak, after) = (corr(best - 1), corr(best), corr(best + 1));
-        let shift = 0.5 * (before - after) / (before - 2.0 * peak + after);
+        // At a strict maximum the curvature is negative. A flat or
+        // non-finite peak gives no refinement.
+        let curvature = before - 2.0 * peak + after;
+        let shift = if curvature < 0.0 {
+            0.5 * (before - after) / curvature
+        } else {
+            0.0
+        };
         sr / (best as f32 + shift)
     }
 
