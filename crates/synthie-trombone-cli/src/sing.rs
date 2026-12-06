@@ -8,6 +8,8 @@ use anyhow::{Context, Result, bail};
 use clap::Args;
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 use synthie::audio::fx::Reverb;
 use synthie_trombone::midi::{self, MidiFile};
 use synthie_trombone::sing::{self, SingOptions};
@@ -249,9 +251,9 @@ fn attach_lyrics(
 
     if notes.is_empty() {
         bail!(
-            "no notes between {}s and {:?}s on track {index}",
+            "no notes between {}s and {} on track {index}",
             args.from,
-            args.until
+            range_end(args.until)
         );
     }
 
@@ -260,6 +262,12 @@ fn attach_lyrics(
     }
 
     Ok(notes)
+}
+
+/// Returns the end of the `--until` range for messages: `"12.5s"`, or
+/// `"the end"` if the user gave no `--until`.
+fn range_end(until: Option<f64>) -> String {
+    until.map_or_else(|| String::from("the end"), |u| format!("{u}s"))
 }
 
 /// Prints each note with its syllable, for `--verbose`.
@@ -521,10 +529,11 @@ fn deliver(args: &SingArgs, song: &Song, count: usize, index: usize) -> Result<(
 
 /// Returns the length of `samples` samples at `rate` Hz, in seconds.
 ///
-/// The value is only for display, so precision loss does not matter.
+/// The value is for display and for the playback deadline. Both can lose
+/// a little precision.
 #[expect(
     clippy::cast_precision_loss,
-    reason = "the value is only printed with one decimal place"
+    reason = "the value is printed with one decimal place or used for a deadline with 2 s of slack"
 )]
 fn seconds(samples: usize, rate: u32) -> f32 {
     samples as f32 / rate as f32
@@ -566,12 +575,17 @@ impl Player {
     fn play(self, samples: Vec<f32>) -> Result<()> {
         use cpal::traits::{DeviceTrait, StreamTrait};
         use std::sync::Arc;
-        use std::sync::atomic::{AtomicUsize, Ordering};
 
         let channels = usize::from(self.config.channels());
         let total = samples.len();
+        // A device with a sample rate of 0 gives no valid length; it cannot
+        // play anyway, so it gets only the 2 s of slack.
+        let length = Duration::try_from_secs_f32(seconds(total, self.rate)).unwrap_or_default();
+        let deadline = Instant::now() + length + Duration::from_secs(2);
         let position = Arc::new(AtomicUsize::new(0));
         let cursor = Arc::clone(&position);
+        let failed = Arc::new(AtomicBool::new(false));
+        let failure = Arc::clone(&failed);
         let stream = self
             .device
             .build_output_stream(
@@ -588,18 +602,50 @@ impl Player {
                     }
                     cursor.store(i, Ordering::Relaxed);
                 },
-                |err| eprintln!("audio error: {err}"),
+                move |err| {
+                    eprintln!("audio error: {err}");
+                    failure.store(true, Ordering::Relaxed);
+                },
                 None,
             )
             .context("could not open the audio output")?;
         stream.play().context("could not start the audio output")?;
-        while position.load(Ordering::Relaxed) < total {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
+        wait_for_playback(&position, total, &failed, deadline)?;
         // Let the device drain its last buffer.
-        std::thread::sleep(std::time::Duration::from_millis(250));
+        std::thread::sleep(Duration::from_millis(250));
         Ok(())
     }
+}
+
+/// Waits until the audio callback has played `total` samples.
+///
+/// `position` is the number of samples that the callback has played.
+/// `failed` is set by the error callback of the stream.
+///
+/// # Errors
+///
+/// If the stream reports an error, or if `deadline` passes before the end,
+/// returns an error. Thus a device that stops, for example because it was
+/// unplugged, does not make the program wait forever.
+fn wait_for_playback(
+    position: &AtomicUsize,
+    total: usize,
+    failed: &AtomicBool,
+    deadline: Instant,
+) -> Result<()> {
+    while position.load(Ordering::Relaxed) < total {
+        if failed.load(Ordering::Relaxed) {
+            bail!("the audio output failed during playback");
+        }
+
+        if Instant::now() > deadline {
+            bail!("the audio output stopped before the end of the song");
+        }
+
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    Ok(())
 }
 
 /// Pitch class names, from C at index 0 to B at index 11.
@@ -778,6 +824,35 @@ fn pcm16(s: f32) -> i16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_ranges_print_as_the_end() {
+        assert_eq!(range_end(None), "the end");
+        assert_eq!(range_end(Some(30.0)), "30s");
+        assert_eq!(range_end(Some(1.5)), "1.5s");
+    }
+
+    #[test]
+    fn playback_stops_when_the_device_fails() {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let failed = AtomicBool::new(true);
+        let waited = wait_for_playback(&AtomicUsize::new(0), 10, &failed, deadline);
+        assert!(waited.is_err());
+    }
+
+    #[test]
+    fn playback_stops_at_the_deadline() {
+        let failed = AtomicBool::new(false);
+        let waited = wait_for_playback(&AtomicUsize::new(0), 10, &failed, Instant::now());
+        assert!(waited.is_err());
+    }
+
+    #[test]
+    fn playback_ends_when_all_samples_play() {
+        let failed = AtomicBool::new(false);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        assert!(wait_for_playback(&AtomicUsize::new(10), 10, &failed, deadline).is_ok());
+    }
 
     #[test]
     fn sample_rates_are_bounded() {
