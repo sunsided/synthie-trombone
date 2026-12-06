@@ -5,7 +5,7 @@ version = 1
 path = "**"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Markus Mayer"
-SPDX-License-Identifier = "EUPL-1.2"
+SPDX-License-Identifier = "EUPL-1.2 OR MIT OR Apache-2.0"
 
 # The model ported from Pink Trombone (glottal source, waveguide tract, voice);
 # the MIT notice in NOTICE-pink-trombone keeps applying to those portions.
@@ -18,7 +18,7 @@ path = [
 ]
 precedence = "override"
 SPDX-FileCopyrightText = ["2017 Neil Thapen", "2026 Markus Mayer"]
-SPDX-License-Identifier = "EUPL-1.2 AND MIT"
+SPDX-License-Identifier = "(EUPL-1.2 OR MIT OR Apache-2.0) AND MIT"
 
 [[annotations]]
 path = ["NOTICE-pink-trombone", "crates/*/NOTICE-pink-trombone"]
