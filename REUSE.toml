@@ -1,0 +1,33 @@
+version = 1
+
+# Default: everything under the project license.
+[[annotations]]
+path = "**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Markus Mayer"
+SPDX-License-Identifier = "EUPL-1.2"
+
+# The model ported from Pink Trombone (glottal source, waveguide tract, voice);
+# the MIT notice in NOTICE-pink-trombone keeps applying to those portions.
+[[annotations]]
+path = [
+  "crates/synthie-trombone/src/glottis.rs",
+  "crates/synthie-trombone/src/tract.rs",
+  "crates/synthie-trombone/src/voice.rs",
+]
+precedence = "override"
+SPDX-FileCopyrightText = ["2017 Neil Thapen", "2026 Markus Mayer"]
+SPDX-License-Identifier = "EUPL-1.2 AND MIT"
+
+[[annotations]]
+path = ["NOTICE-pink-trombone", "crates/*/NOTICE-pink-trombone"]
+precedence = "override"
+SPDX-FileCopyrightText = "2017 Neil Thapen"
+SPDX-License-Identifier = "MIT"
+
+# Examples are public domain so readers can copy them freely.
+[[annotations]]
+path = ["examples/**", "crates/*/examples/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Markus Mayer"
+SPDX-License-Identifier = "CC0-1.0"

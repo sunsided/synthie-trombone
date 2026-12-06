@@ -201,3 +201,11 @@ release.
 EUPL-1.2 (`LICENSE`), like synthie and game-toolkit. Derived from Pink
 Trombone, © 2017 Neil Thapen, used under the MIT licence; its notice is in
 `NOTICE-pink-trombone`.
+
+The examples (`crates/synthie-trombone/examples/`) are public domain
+(CC0-1.0), so you can copy them into anything. `REUSE.toml` records the
+license of every file; the texts are in `LICENSES/`.
+
+Unless you explicitly state otherwise, any contribution intentionally
+submitted for inclusion in this work by you shall be licensed as above,
+without any additional terms or conditions.
