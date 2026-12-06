@@ -16,7 +16,10 @@ use synthie_trombone::{Preset, Trombone, VoiceSettings, normalize};
 
 /// Sing a MIDI melody.
 #[derive(Debug, Args)]
-#[allow(clippy::struct_excessive_bools)] // independent command-line switches
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each bool is one independent command-line switch"
+)]
 pub struct SingArgs {
     /// The MIDI file (.mid, .kar).
     pub midi: PathBuf,
@@ -93,6 +96,9 @@ pub struct SingArgs {
     pub band_patch: String,
 }
 
+/// Prints one row per track: note count, lyric count, key range and name.
+///
+/// `run` calls it for `--list`.
 fn list(file: &MidiFile) {
     println!("track  notes  lyrics  range     name");
     for (i, t) in file.tracks.iter().enumerate() {
@@ -113,21 +119,72 @@ fn list(file: &MidiFile) {
 }
 
 /// Run the `sing` subcommand.
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
-)]
 pub fn run(args: &SingArgs) -> Result<()> {
-    let bytes =
-        std::fs::read(&args.midi).with_context(|| format!("reading {}", args.midi.display()))?;
-    let file = midi::parse(&bytes).with_context(|| format!("parsing {}", args.midi.display()))?;
+    let file = read_midi(&args.midi)?;
     if args.list {
         list(&file);
         return Ok(());
     }
 
-    let index = match args.track {
+    let index = pick_track(&file, args.track)?;
+    let lyrics = read_lyrics(args.lyrics.as_ref())?;
+    let track = &file.tracks[index];
+    let notes = melody_in_range(track, lyrics.as_deref(), args);
+    if args.notes {
+        print_notes(&notes);
+        return Ok(());
+    }
+
+    let notes = attach_lyrics(notes, lyrics.as_deref(), args, index)?;
+    if args.verbose {
+        print_syllables(&notes, args.transpose);
+    }
+
+    let settings = voice_settings(args)?;
+    let options = SingOptions {
+        transpose: args.transpose,
+        tempo: args.tempo,
+        portamento: args.portamento,
+        ..SingOptions::default()
+    };
+    if let Some(path) = &args.export {
+        export(path, &notes)?;
+    }
+
+    let (utterance, offset) = sing::compile_timed(&notes, &settings, &options);
+    let band = if args.no_band {
+        None
+    } else {
+        Some(Band::new(&track.notes, &notes, args, offset)?)
+    };
+    let song = Song {
+        utterance,
+        settings,
+        band,
+    };
+    deliver(args, &song, notes.len(), index)
+}
+
+/// Reads and parses the MIDI file at `path`.
+///
+/// # Errors
+///
+/// If the file cannot be read or is not a valid MIDI file, returns an error.
+fn read_midi(path: &PathBuf) -> Result<MidiFile> {
+    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    midi::parse(&bytes).with_context(|| format!("parsing {}", path.display()))
+}
+
+/// Returns the index of the track to sing.
+///
+/// If `wanted` is `None`, returns the first track with notes and lyrics.
+/// If no track has lyrics, returns the first track with notes.
+///
+/// # Errors
+///
+/// If `wanted` is not a track of `file`, or if `file` has no notes, returns an error.
+fn pick_track(file: &MidiFile, wanted: Option<usize>) -> Result<usize> {
+    Ok(match wanted {
         Some(i) if i < file.tracks.len() => i,
         Some(i) => bail!(
             "track {i} does not exist; the file has {} (see --list)",
@@ -139,30 +196,57 @@ pub fn run(args: &SingArgs) -> Result<()> {
             .position(|t| !t.notes.is_empty() && !t.sung_text().is_empty())
             .or_else(|| file.tracks.iter().position(|t| !t.notes.is_empty()))
             .context("the file has no notes")?,
-    };
+    })
+}
 
-    let lyrics = match &args.lyrics {
-        Some(path) => Some(
-            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?,
-        ),
-        None => None,
-    };
+/// Reads the `--lyrics` text file, if the user gave one.
+///
+/// # Errors
+///
+/// If the file cannot be read as UTF-8 text, returns an error.
+fn read_lyrics(path: Option<&PathBuf>) -> Result<Option<String>> {
+    path.map(|path| {
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))
+    })
+    .transpose()
+}
+
+/// Returns the melody of `track` between `--from` and `--until`.
+///
+/// Notes below `--min-key` go to the band. Without `--min-key`, the first
+/// lyrics line sets the floor (see [`voice_floor`]).
+fn melody_in_range(
+    track: &midi::Track,
+    lyrics: Option<&str>,
+    args: &SingArgs,
+) -> Vec<sing::SungNote> {
     let in_range =
         |n: &sing::SungNote| n.start + 1e-6 >= args.from && args.until.is_none_or(|u| n.start < u);
-    let track = &file.tracks[index];
-
     let min_key = args
         .min_key
-        .or_else(|| voice_floor(track, lyrics.as_deref()?, &in_range, args.gap));
+        .or_else(|| voice_floor(track, lyrics?, &in_range, args.gap));
     let mut notes = sing::melody_with(track, &sing::MelodyOptions { min_key });
     notes.retain(in_range);
-    if args.notes {
-        print_notes(&notes);
-        return Ok(());
-    }
-    if let Some(text) = &lyrics {
+    notes
+}
+
+/// Lines up the `--lyrics` text with `notes`, if the user gave one.
+///
+/// Track `index` only appears in the error messages.
+///
+/// # Errors
+///
+/// If no notes are left, or if no note has a syllable, returns an error.
+fn attach_lyrics(
+    mut notes: Vec<sing::SungNote>,
+    lyrics: Option<&str>,
+    args: &SingArgs,
+    index: usize,
+) -> Result<Vec<sing::SungNote>> {
+    if let Some(text) = lyrics {
         notes = sing::align_lines(&notes, text, args.gap);
     }
+
     if notes.is_empty() {
         bail!(
             "no notes between {}s and {:?}s on track {index}",
@@ -170,22 +254,35 @@ pub fn run(args: &SingArgs) -> Result<()> {
             args.until
         );
     }
+
     if notes.iter().all(|n| n.syllable.is_none()) {
         bail!("track {index} has no lyrics in that range; give a lyrics file with --lyrics");
     }
 
-    if args.verbose {
-        for n in &notes {
-            println!(
-                "{:>8.3}s {:>6.3}s  key {:>5.1}  {}",
-                n.start,
-                n.duration,
-                n.key + args.transpose,
-                n.syllable.as_deref().unwrap_or("·")
-            );
-        }
-    }
+    Ok(notes)
+}
 
+/// Prints each note with its syllable, for `--verbose`.
+///
+/// `transpose` is in semitones and shifts the printed key.
+fn print_syllables(notes: &[sing::SungNote], transpose: f32) {
+    for n in notes {
+        println!(
+            "{:>8.3}s {:>6.3}s  key {:>5.1}  {}",
+            n.start,
+            n.duration,
+            n.key + transpose,
+            n.syllable.as_deref().unwrap_or("·")
+        );
+    }
+}
+
+/// Returns the voice of `--voice`, with `--tract` and `--tenseness` applied.
+///
+/// # Errors
+///
+/// If `--voice` names no known preset, returns an error that lists the names.
+fn voice_settings(args: &SingArgs) -> Result<VoiceSettings> {
     let preset = Preset::from_name(&args.voice).with_context(|| {
         let names: Vec<_> = Preset::ALL.iter().map(|p| p.name()).collect();
         format!(
@@ -198,37 +295,21 @@ pub fn run(args: &SingArgs) -> Result<()> {
     if let Some(t) = args.tract {
         settings.tract_length = t;
     }
+
     if let Some(t) = args.tenseness {
         settings.tenseness = t;
     }
 
-    let options = SingOptions {
-        transpose: args.transpose,
-        tempo: args.tempo,
-        portamento: args.portamento,
-        ..SingOptions::default()
-    };
-    if let Some(path) = &args.export {
-        export(path, &notes)?;
-    }
-    let (utterance, offset) = sing::compile_timed(&notes, &settings, &options);
-    let band = if args.no_band {
-        None
-    } else {
-        Some(Band::new(&file.tracks[index].notes, &notes, args, offset)?)
-    };
-    let song = Song {
-        utterance,
-        settings,
-        band,
-    };
-    deliver(args, &song, notes.len(), index)
+    Ok(settings)
 }
 
 /// What gets rendered: the voice and, optionally, the band.
 struct Song {
+    /// The sung phonemes, timed by [`sing::compile_timed`].
     utterance: Utterance,
+    /// The voice that sings the utterance.
     settings: VoiceSettings,
+    /// The accompaniment. `None` for `--no-band`.
     band: Option<Band>,
 }
 
@@ -236,14 +317,15 @@ struct Song {
 struct Band {
     /// (start, duration, key) in render seconds.
     notes: Vec<(f64, f64, u8)>,
+    /// The synthie patch that plays every note (`--band-patch`).
     patch: synthie::prelude::SynthParams,
+    /// Peak level of the band against the voice, from 0 to 1 (`--band`).
     level: f32,
 }
 
 impl Band {
     /// Every note of the track in the sung range that the voice doesn't
     /// sing. Without --until it stops shortly after the last sung note.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn new(
         track_notes: &[midi::Note],
         sung: &[sing::SungNote],
@@ -276,9 +358,7 @@ impl Band {
             .iter()
             .filter(|n| n.start + 1e-6 >= args.from && n.start < end && !is_sung(n))
             .map(|n| {
-                let key = (f32::from(n.key) + args.transpose)
-                    .round()
-                    .clamp(0.0, 127.0) as u8;
+                let key = midi_key(f32::from(n.key) + args.transpose);
                 (n.start / tempo + offset, n.duration / tempo, key)
             })
             .collect();
@@ -295,14 +375,16 @@ impl Band {
     }
 
     /// Render the band to `out` (mono) at `rate`.
-    #[allow(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        clippy::cast_precision_loss
-    )]
+    ///
+    /// `rate` is in Hz. [`render`] checks it with [`check_rate`] first.
     fn render(&self, rate: u32, out: &mut [f32]) {
-        use synthie::prelude::{AudioEvent, ChannelNo, MidiNote, NUM_CHANNELS, SynthProcessor};
+        use synthie::prelude::{AudioEvent, MidiNote, NUM_CHANNELS, SynthProcessor};
         const BLOCK: usize = 32;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "t is not negative and the render length is limited, so the frame fits in usize"
+        )]
         let frame = |t: f64| (t.max(0.0) * f64::from(rate)).round() as usize;
 
         // Spread the notes over synthie's channels, least busy first, so
@@ -310,7 +392,7 @@ impl Band {
         let mut busy: Vec<Vec<f64>> = vec![Vec::new(); NUM_CHANNELS];
         let mut events: Vec<(usize, u8, AudioEvent)> = Vec::new();
         for c in 0..NUM_CHANNELS {
-            let ch = ChannelNo(c as u8);
+            let ch = channel(c);
             events.push((
                 0,
                 0,
@@ -327,7 +409,7 @@ impl Band {
                 .min_by_key(|&c| busy[c].len())
                 .unwrap_or(0);
             busy[c].push(start + duration);
-            let ch = ChannelNo(c as u8);
+            let ch = channel(c);
             events.push((
                 frame(start),
                 2,
@@ -341,6 +423,10 @@ impl Band {
         }
         events.sort_by_key(|e| (e.0, e.1));
 
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "rate is at most 192 000 Hz (check_rate), so it is exact in f32"
+        )]
         let mut synth = SynthProcessor::<NUM_CHANNELS>::new(rate as f32);
         let mut next = 0;
         let mut due = Vec::new();
@@ -354,6 +440,27 @@ impl Band {
             synth.process_block(&due, block, 1);
         }
     }
+}
+
+/// Returns the synthie channel with number `c`.
+///
+/// `c` is less than `NUM_CHANNELS`. [`Band::render`] makes sure of this.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "c is less than NUM_CHANNELS, which is far below 256"
+)]
+fn channel(c: usize) -> synthie::prelude::ChannelNo {
+    synthie::prelude::ChannelNo(c as u8)
+}
+
+/// Rounds a fractional MIDI key to the nearest key from 0 to 127.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the value is rounded and clamped to 0..=127 first, so it fits in u8"
+)]
+fn midi_key(key: f32) -> u8 {
+    key.round().clamp(0.0, 127.0) as u8
 }
 
 /// The bottom of the voice's register, from the first lyrics line: its
@@ -373,7 +480,11 @@ fn voice_floor(
         .iter()
         .map(|n| n.key)
         .fold(f32::INFINITY, f32::min);
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the value is finite and clamped to 0..=127 first, so it fits in u8"
+    )]
     let floor = lowest
         .is_finite()
         .then(|| (lowest - 7.0).clamp(0.0, 127.0) as u8);
@@ -384,7 +495,6 @@ fn voice_floor(
 }
 
 /// Write the WAV file and/or sing aloud, as asked.
-#[allow(clippy::cast_precision_loss)]
 fn deliver(args: &SingArgs, song: &Song, count: usize, index: usize) -> Result<()> {
     if let Some(path) = &args.output {
         let out = render(song, args.rate, args.room)?;
@@ -392,7 +502,7 @@ fn deliver(args: &SingArgs, song: &Song, count: usize, index: usize) -> Result<(
         println!(
             "sang {} notes from track {index} ({:.1} s) into {}",
             count,
-            out.len() as f32 / args.rate as f32,
+            seconds(out.len(), args.rate),
             path.display()
         );
     }
@@ -402,21 +512,40 @@ fn deliver(args: &SingArgs, song: &Song, count: usize, index: usize) -> Result<(
         println!(
             "singing {} notes from track {index} ({:.1} s)…",
             count,
-            out.len() as f32 / player.rate as f32
+            seconds(out.len(), player.rate)
         );
         player.play(out)?;
     }
     Ok(())
 }
 
+/// Returns the length of `samples` samples at `rate` Hz, in seconds.
+///
+/// The value is only for display, so precision loss does not matter.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "the value is only printed with one decimal place"
+)]
+fn seconds(samples: usize, rate: u32) -> f32 {
+    samples as f32 / rate as f32
+}
+
 /// The default audio output, for singing aloud.
 struct Player {
+    /// The default output device of the default host.
     device: cpal::Device,
+    /// The default stream configuration of `device`.
     config: cpal::SupportedStreamConfig,
+    /// Sample rate of `config`, in Hz.
     rate: u32,
 }
 
 impl Player {
+    /// Opens the default audio output with its default configuration.
+    ///
+    /// # Errors
+    ///
+    /// If there is no output device, or its configuration is not available, returns an error.
     fn open() -> Result<Self> {
         use cpal::traits::{DeviceTrait, HostTrait};
         let device = cpal::default_host()
@@ -473,11 +602,16 @@ impl Player {
     }
 }
 
+/// Pitch class names, from C at index 0 to B at index 11.
 const NAMES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
 ];
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+/// Returns the name and octave of the nearest key, for example `C4` for key 60.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "MIDI keys are far inside the i32 range"
+)]
 fn note_name(key: f32) -> String {
     let k = key.round() as i32;
     format!(
@@ -512,7 +646,6 @@ fn print_notes(notes: &[sing::SungNote]) {
 }
 
 /// Write the sung notes, starting at zero, as a small MIDI file with lyrics.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn export(path: &PathBuf, notes: &[sing::SungNote]) -> Result<()> {
     let t0 = notes.first().map_or(0.0, |n| n.start);
     let rows: Vec<(f64, f64, u8, Option<&str>)> = notes
@@ -521,7 +654,7 @@ fn export(path: &PathBuf, notes: &[sing::SungNote]) -> Result<()> {
             (
                 n.start - t0,
                 n.duration,
-                n.key.round().clamp(0.0, 127.0) as u8,
+                midi_key(n.key),
                 n.syllable.as_deref(),
             )
         })
@@ -535,6 +668,11 @@ fn export(path: &PathBuf, notes: &[sing::SungNote]) -> Result<()> {
 /// Sample rates accepted for rendering, in Hz.
 const RATES: std::ops::RangeInclusive<u32> = 8_000..=192_000;
 
+/// Makes sure that `rate` (in Hz) is in [`RATES`].
+///
+/// # Errors
+///
+/// If `rate` is out of range, returns an error.
 fn check_rate(rate: u32) -> Result<()> {
     if !RATES.contains(&rate) {
         bail!(
@@ -550,11 +688,6 @@ fn check_rate(rate: u32) -> Result<()> {
 const MAX_SECONDS: f64 = 3600.0;
 
 /// Sing `utterance` through a short room, normalised to -1 dBFS.
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
-)]
 fn render(song: &Song, rate: u32, room: f32) -> Result<Vec<f32>> {
     // Check the length before allocating: a hostile or broken MIDI file
     // could otherwise ask for an enormous buffer.
@@ -569,7 +702,16 @@ fn render(song: &Song, rate: u32, room: f32) -> Result<Vec<f32>> {
     // The rate comes from --rate or the device; bound it too, so the
     // length cap above really bounds the buffer.
     check_rate(rate)?;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "seconds is finite and at most MAX_SECONDS, and rate is checked, so the count fits in usize"
+    )]
     let samples = (seconds * f64::from(rate)).ceil() as usize;
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "rate is at most 192 000 Hz (check_rate), so it is exact in f32"
+    )]
     let sr = rate as f32;
     let mut voice = Trombone::new(sr);
     Speaker::prepare(&mut voice);
@@ -600,7 +742,6 @@ fn render(song: &Song, rate: u32, room: f32) -> Result<Vec<f32>> {
 }
 
 /// 16-bit PCM mono WAV.
-#[allow(clippy::cast_possible_truncation)]
 fn write_wav(path: &PathBuf, sample_rate: u32, samples: &[f32]) -> Result<()> {
     let data_len = u32::try_from(samples.len() * 2).context("output too long for WAV")?;
     let mut f = std::io::BufWriter::new(
@@ -619,10 +760,19 @@ fn write_wav(path: &PathBuf, sample_rate: u32, samples: &[f32]) -> Result<()> {
     f.write_all(b"data")?;
     f.write_all(&data_len.to_le_bytes())?;
     for s in samples {
-        f.write_all(&((s.clamp(-1.0, 1.0) * 32_767.0) as i16).to_le_bytes())?;
+        f.write_all(&pcm16(*s).to_le_bytes())?;
     }
     f.flush()?;
     Ok(())
+}
+
+/// Converts a sample to 16-bit PCM. Values outside -1 to 1 are clipped.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the value is clamped to -32 767..=32 767 first, so it fits in i16"
+)]
+fn pcm16(s: f32) -> i16 {
+    (s.clamp(-1.0, 1.0) * 32_767.0) as i16
 }
 
 #[cfg(test)]

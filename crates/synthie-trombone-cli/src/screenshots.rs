@@ -43,7 +43,11 @@ fn press(app: &mut App, c: char) {
 }
 
 /// Run `seconds` of audio through `voice`/`speaker`, keeping the scope fed.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "The tests pass short positive durations, so the sample count fits in usize."
+)]
 fn run(voice: &mut Trombone, speaker: &mut Speaker, scope: &mut Scope, seconds: f32) {
     for _ in 0..(seconds * SR) as usize {
         scope.push(speaker.process(voice) * 0.9);

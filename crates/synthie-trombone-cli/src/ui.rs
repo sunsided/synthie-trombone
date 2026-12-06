@@ -2,7 +2,7 @@
 //! and the speech line.
 
 use crate::app::{App, Mode, VOWEL_KEYS, X_BOUNDS, Y_BOUNDS};
-use crate::audio::SCOPE_LEN;
+use crate::audio::{SCOPE_LEN, Snapshot};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -16,10 +16,14 @@ use synthie_ui::widgets::{key_hints, keycap, logo, meter, paint_background, pane
 
 /// Vertical centre of the nasal tract in canvas units.
 const NOSE_Y: f64 = 3.6;
+/// Pitch class names with sharps, from C at index 0 to B at index 11.
 const NOTE_NAMES: [&str; 12] = [
     "C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B",
 ];
 
+/// Draws one frame of the whole screen.
+///
+/// The layout is, top to bottom: header, tract, glottis and scope, speech line, footer.
 pub fn draw(frame: &mut Frame, app: &mut App) {
     paint_background(frame);
     let [header, tract, mid, speech, footer] = Layout::vertical([
@@ -41,6 +45,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     draw_footer(frame, footer, app);
 }
 
+/// Draws the logo, the mode badge and the status text.
 fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
     let mut spans = logo().spans;
     spans.push(Span::styled("  P I N K   T R O M B O N E  ", bold(MAGENTA)));
@@ -59,24 +64,43 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
+/// Returns the heat colour for a pressure amplitude.
+///
+/// The colour saturates at an amplitude of 1 / 1.6.
 fn amp_color(a: f32) -> Color {
     theme::heat((a * 1.6).clamp(0.0, 1.0))
 }
 
+/// Returns the canvas x position of tract cell `i`.
+///
+/// One cell is one canvas unit.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "cell indices are less than N = 44, so they are exact in f64"
+)]
+fn cell_x(i: usize) -> f64 {
+    i as f64
+}
+
+/// Interpolates `cells` linearly at the fractional cell position `x`.
+///
+/// Positions outside the slice clamp to the first or last cell.
+/// `cells` must not be empty.
 fn lerp_cell(cells: &[f32], x: f64) -> f64 {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "x.floor() is not negative after max(0.0), and min() limits the index"
+    )]
     let lo = (x.floor().max(0.0) as usize).min(cells.len() - 1);
     let hi = (lo + 1).min(cells.len() - 1);
-    #[allow(clippy::cast_precision_loss)]
-    let frac = (x - lo as f64).clamp(0.0, 1.0);
+    let frac = (x - cell_x(lo)).clamp(0.0, 1.0);
     f64::from(cells[lo]) * (1.0 - frac) + f64::from(cells[hi]) * frac
 }
 
-#[allow(
-    clippy::cast_precision_loss,
-    clippy::too_many_lines,
-    clippy::many_single_char_names
-)]
+/// Draws the tract panel and records its inner area in `app.tract_area`.
+///
+/// The mouse handler uses `tract_area` to map clicks to cells.
 fn draw_tract(frame: &mut Frame, area: Rect, app: &mut App) {
     let block = panel(
         "vocal tract  ·  left-drag: constrict  ·  right-drag: tongue",
@@ -92,107 +116,140 @@ fn draw_tract(frame: &mut Frame, area: Rect, app: &mut App) {
         .x_bounds(X_BOUNDS)
         .y_bounds(Y_BOUNDS)
         .paint(move |ctx: &mut Context| {
-            // Air column, coloured by recent pressure.
-            let mut x = 0.0;
-            while x <= (N - 1) as f64 {
-                let d = lerp_cell(&s.diameters, x) / 2.0;
-                let a = lerp_cell(&s.amplitudes, x);
-                #[allow(clippy::cast_possible_truncation)]
-                let color = amp_color(a as f32);
-                ctx.draw(&CLine::new(x, -d, x, d, color));
-                x += 0.2;
-            }
-            let mut x = NOSE_START as f64;
-            while x <= (N - 1) as f64 {
-                let k = x - NOSE_START as f64;
-                let d = lerp_cell(&s.nose, k) / 2.0;
-                let a = lerp_cell(&s.nose_amplitudes, k);
-                #[allow(clippy::cast_possible_truncation)]
-                let color = amp_color(a as f32);
-                ctx.draw(&CLine::new(x, NOSE_Y - d, x, NOSE_Y + d, color));
-                x += 0.2;
-            }
-
-            // Target shape, faint.
-            for i in 0..N - 1 {
-                let (a, b) = (
-                    f64::from(s.targets[i]) / 2.0,
-                    f64::from(s.targets[i + 1]) / 2.0,
-                );
-                let (x0, x1) = (i as f64, (i + 1) as f64);
-                ctx.draw(&CLine::new(x0, a, x1, b, FAINT));
-                ctx.draw(&CLine::new(x0, -a, x1, -b, FAINT));
-            }
-            // Walls.
-            for i in 0..N - 1 {
-                let (a, b) = (
-                    f64::from(s.diameters[i]) / 2.0,
-                    f64::from(s.diameters[i + 1]) / 2.0,
-                );
-                let (x0, x1) = (i as f64, (i + 1) as f64);
-                ctx.draw(&CLine::new(x0, a, x1, b, CYAN));
-                ctx.draw(&CLine::new(x0, -a, x1, -b, PURPLE));
-            }
-            for k in 0..NOSE_LEN - 1 {
-                let (a, b) = (f64::from(s.nose[k]) / 2.0, f64::from(s.nose[k + 1]) / 2.0);
-                let (x0, x1) = ((NOSE_START + k) as f64, (NOSE_START + k + 1) as f64);
-                ctx.draw(&CLine::new(x0, NOSE_Y + a, x1, NOSE_Y + b, CYAN));
-                ctx.draw(&CLine::new(x0, NOSE_Y - a, x1, NOSE_Y - b, CYAN));
-            }
-            // Velum: the door between mouth and nose.
-            let top = f64::from(s.diameters[NOSE_START]) / 2.0;
-            let gap = f64::from(s.velum);
-            let vx = NOSE_START as f64;
-            let vcol = if gap > 0.2 { YELLOW } else { DIM };
-            ctx.draw(&CLine::new(
-                vx,
-                top,
-                vx,
-                NOSE_Y - f64::from(s.nose[0]) / 2.0,
-                vcol,
-            ));
-            ctx.draw(&CLine::new(
-                vx + 0.6,
-                top,
-                vx + 0.6 + gap * 0.8,
-                top + 0.8,
-                vcol,
-            ));
+            paint_air(ctx, &s);
+            paint_targets(ctx, &s);
+            paint_walls(ctx, &s);
+            paint_velum(ctx, &s);
             ctx.layer();
 
-            // Markers.
-            let (ti, td) = s.tongue;
-            let depth =
-                (td - TONGUE_DIAMETER.start()) / (TONGUE_DIAMETER.end() - TONGUE_DIAMETER.start());
-            ctx.print(
-                f64::from(ti),
-                -0.6 - 1.5 * f64::from(depth),
-                Span::styled("▲tongue", bold(YELLOW)),
-            );
-            for (k, c) in s.constrictions.iter().enumerate() {
-                if let Some(c) = c {
-                    let label = match k {
-                        0 | 1 => "✕",
-                        2 => "●",
-                        _ => "○",
-                    };
-                    ctx.print(f64::from(c.index), 1.9, Span::styled(label, bold(MAGENTA)));
-                }
-            }
-            ctx.print(-0.8, -2.4, Span::styled("glottis", fg(DIM)));
-            ctx.print(40.5, -2.4, Span::styled("lips", fg(DIM)));
-            ctx.print(41.0, NOSE_Y + 1.1, Span::styled("nose", fg(DIM)));
-            ctx.print(NOSE_START as f64 - 3.5, 2.4, Span::styled("velum", fg(DIM)));
+            paint_markers(ctx, &s);
         });
     frame.render_widget(canvas, area);
 }
 
+/// Paints the air column of the mouth and the nose, coloured by recent pressure.
+fn paint_air(ctx: &mut Context, s: &Snapshot) {
+    let mut x = 0.0;
+    while x <= cell_x(N - 1) {
+        let d = lerp_cell(&s.diameters, x) / 2.0;
+        let a = lerp_cell(&s.amplitudes, x);
+        ctx.draw(&CLine::new(x, -d, x, d, amp_color_f64(a)));
+        x += 0.2;
+    }
+
+    let mut x = cell_x(NOSE_START);
+    while x <= cell_x(N - 1) {
+        let offset = x - cell_x(NOSE_START);
+        let d = lerp_cell(&s.nose, offset) / 2.0;
+        let a = lerp_cell(&s.nose_amplitudes, offset);
+        ctx.draw(&CLine::new(x, NOSE_Y - d, x, NOSE_Y + d, amp_color_f64(a)));
+        x += 0.2;
+    }
+}
+
+/// Returns [`amp_color`] for an interpolated amplitude.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the amplitude only selects a colour, so f32 precision is enough"
+)]
+fn amp_color_f64(a: f64) -> Color {
+    amp_color(a as f32)
+}
+
+/// Paints the target shape of the mouth in a faint colour.
+fn paint_targets(ctx: &mut Context, s: &Snapshot) {
+    for i in 0..N - 1 {
+        let (a, b) = (
+            f64::from(s.targets[i]) / 2.0,
+            f64::from(s.targets[i + 1]) / 2.0,
+        );
+        let (x0, x1) = (cell_x(i), cell_x(i + 1));
+        ctx.draw(&CLine::new(x0, a, x1, b, FAINT));
+        ctx.draw(&CLine::new(x0, -a, x1, -b, FAINT));
+    }
+}
+
+/// Paints the walls of the mouth and the nose.
+fn paint_walls(ctx: &mut Context, s: &Snapshot) {
+    for i in 0..N - 1 {
+        let (a, b) = (
+            f64::from(s.diameters[i]) / 2.0,
+            f64::from(s.diameters[i + 1]) / 2.0,
+        );
+        let (x0, x1) = (cell_x(i), cell_x(i + 1));
+        ctx.draw(&CLine::new(x0, a, x1, b, CYAN));
+        ctx.draw(&CLine::new(x0, -a, x1, -b, PURPLE));
+    }
+
+    for k in 0..NOSE_LEN - 1 {
+        let (a, b) = (f64::from(s.nose[k]) / 2.0, f64::from(s.nose[k + 1]) / 2.0);
+        let (x0, x1) = (cell_x(NOSE_START + k), cell_x(NOSE_START + k + 1));
+        ctx.draw(&CLine::new(x0, NOSE_Y + a, x1, NOSE_Y + b, CYAN));
+        ctx.draw(&CLine::new(x0, NOSE_Y - a, x1, NOSE_Y - b, CYAN));
+    }
+}
+
+/// Paints the velum: the door between mouth and nose.
+///
+/// The door is yellow when it is open more than 0.2.
+fn paint_velum(ctx: &mut Context, s: &Snapshot) {
+    let top = f64::from(s.diameters[NOSE_START]) / 2.0;
+    let gap = f64::from(s.velum);
+    let vx = cell_x(NOSE_START);
+    let vcol = if gap > 0.2 { YELLOW } else { DIM };
+    ctx.draw(&CLine::new(
+        vx,
+        top,
+        vx,
+        NOSE_Y - f64::from(s.nose[0]) / 2.0,
+        vcol,
+    ));
+    ctx.draw(&CLine::new(
+        vx + 0.6,
+        top,
+        vx + 0.6 + gap * 0.8,
+        top + 0.8,
+        vcol,
+    ));
+}
+
+/// Prints the tongue and constriction markers and the part labels.
+fn paint_markers(ctx: &mut Context, s: &Snapshot) {
+    let (ti, td) = s.tongue;
+    let depth = (td - TONGUE_DIAMETER.start()) / (TONGUE_DIAMETER.end() - TONGUE_DIAMETER.start());
+    ctx.print(
+        f64::from(ti),
+        -0.6 - 1.5 * f64::from(depth),
+        Span::styled("▲tongue", bold(YELLOW)),
+    );
+    for (k, c) in s.constrictions.iter().enumerate() {
+        if let Some(c) = c {
+            let label = match k {
+                0 | 1 => "✕",
+                2 => "●",
+                _ => "○",
+            };
+            ctx.print(f64::from(c.index), 1.9, Span::styled(label, bold(MAGENTA)));
+        }
+    }
+
+    ctx.print(-0.8, -2.4, Span::styled("glottis", fg(DIM)));
+    ctx.print(40.5, -2.4, Span::styled("lips", fg(DIM)));
+    ctx.print(41.0, NOSE_Y + 1.1, Span::styled("nose", fg(DIM)));
+    ctx.print(
+        cell_x(NOSE_START) - 3.5,
+        2.4,
+        Span::styled("velum", fg(DIM)),
+    );
+}
+
+/// Returns the note name and octave of MIDI note `note`, for example `C4` for 60.
 fn note_name(note: i32) -> String {
-    #[allow(clippy::cast_sign_loss)]
     let name = NOTE_NAMES[note.rem_euclid(12) as usize];
     format!("{name}{}", note.div_euclid(12) - 1)
 }
 
+/// Builds one meter row: a dim `label`, the meter `bar`, then `value`.
 fn row<'a>(label: &'a str, bar: Vec<Span<'a>>, value: impl std::fmt::Display) -> Line<'a> {
     let mut spans = vec![Span::styled(format!(" {label:<8}"), fg(DIM))];
     spans.extend(bar);
@@ -200,6 +257,7 @@ fn row<'a>(label: &'a str, bar: Vec<Span<'a>>, value: impl std::fmt::Display) ->
     Line::from(spans)
 }
 
+/// Draws the glottis panel: the note, the voice meters and the switches.
 fn draw_glottis(frame: &mut Frame, area: Rect, app: &App) {
     let s = &app.snap;
     let w = 22;
@@ -261,7 +319,13 @@ fn draw_glottis(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(Paragraph::new(lines).block(panel("glottis", false)), area);
 }
 
-#[allow(clippy::cast_precision_loss)]
+/// Draws the oscilloscope and the level meter.
+///
+/// The trace starts at the first rising zero crossing, so a steady tone stands still.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "sample indices are less than SCOPE_LEN, so they are exact in f32 and f64"
+)]
 fn draw_scope(frame: &mut Frame, area: Rect, app: &App) {
     let s = &app.snap.scope;
     // Trigger on a rising zero crossing so the waveform stands still.
@@ -300,6 +364,9 @@ fn draw_scope(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(canvas, area);
 }
 
+/// Draws the text prompt and the phoneme strip.
+///
+/// The strip highlights the phoneme that the speaker says now.
 fn draw_speech(frame: &mut Frame, area: Rect, app: &App) {
     let focused = app.mode == Mode::Type;
     let cursor = if focused && (theme::clock() * 2.0).fract() < 0.5 {
@@ -339,6 +406,7 @@ fn draw_speech(frame: &mut Frame, area: Rect, app: &App) {
     );
 }
 
+/// Draws the key hints for the current mode.
 fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
     let line = match app.mode {
         Mode::Play => {
@@ -379,6 +447,7 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(Paragraph::new(line), area);
 }
 
+/// Returns a key cap for `c` that owns its text.
 fn keycap_owned(c: char) -> Span<'static> {
     let style = keycap("").style;
     Span::styled(format!(" {c} "), style)
@@ -396,7 +465,10 @@ mod tests {
     /// Render one frame of a live-looking voice to text, so layout changes
     /// can be eyeballed with `cargo test -- --nocapture`.
     #[test]
-    #[allow(clippy::field_reassign_with_default)]
+    #[expect(
+        clippy::field_reassign_with_default,
+        reason = "the test copies many fields from a live voice; one struct literal would hide the copy"
+    )]
     fn renders_a_frame() {
         let (cmd, cmd_rx) = bounded::<Cmd>(1024);
         let (_snap_tx, snapshots) = bounded(1);
