@@ -88,7 +88,7 @@ jobs:
         run: cargo clippy -p synthie-trombone -p synthie-trombone-wasm --target wasm32-unknown-unknown --all-features --locked -- -D warnings
 
   style:
-    name: style (separators, README links, typos, mermaid)
+    name: style (separators, README links, typos, review index, mermaid)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -100,6 +100,8 @@ jobs:
         run: "! grep -rnE --include='*.rs' --exclude-dir=target --exclude-dir=.git '^[[:space:]]*//+[[:space:]]*[-=*#~_/]{4,}' ."
       - name: Absolute URLs in README files
         run: "! grep -rnoE --include='README.md' --exclude-dir=target --exclude-dir=.git --exclude-dir=review --exclude-dir=node_modules '(\\]\\(|src=\")[^)\"]*' . | grep -vE ':(\\]\\(|src=\")(https?://|#|mailto:)'"
+      - name: Review index is current
+        run: python3 scripts/review-index.py --check
       - name: Mermaid diagrams render
         run: python3 scripts/lint-mermaid.py
         env:
