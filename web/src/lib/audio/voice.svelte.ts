@@ -66,8 +66,9 @@ export class Voice {
 		if (this.awake || this.starting) return;
 		this.starting = true;
 		this.error = null;
+		let ctx: AudioContext | undefined;
 		try {
-			const ctx = new AudioContext({ latencyHint: 'interactive' });
+			ctx = new AudioContext({ latencyHint: 'interactive' });
 			const [module] = await Promise.all([
 				WebAssembly.compileStreaming(fetch(wasmUrl)),
 				ctx.audioWorklet.addModule(workletUrl)
@@ -102,6 +103,8 @@ export class Voice {
 			this.awake = true;
 			void this.#connectMidi();
 		} catch (e) {
+			// Free the context and its node, so a retry does not leak another.
+			void ctx?.close();
 			this.error = `Audio could not start: ${(e as Error)?.message ?? e}`;
 		} finally {
 			this.starting = false;
