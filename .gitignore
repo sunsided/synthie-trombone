@@ -9,3 +9,5 @@ voices/
 *.midi
 *.kar
 *.wav
+/target
+lcov.info
