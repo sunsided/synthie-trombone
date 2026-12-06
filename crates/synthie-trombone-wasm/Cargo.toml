@@ -5,6 +5,7 @@ edition.workspace    = true
 authors.workspace    = true
 description          = "WebAssembly engine for the synthie-trombone web app (AudioWorklet)"
 repository.workspace = true
+homepage.workspace   = true
 license.workspace    = true
 publish              = false
 

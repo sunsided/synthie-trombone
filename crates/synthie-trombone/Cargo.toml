@@ -8,6 +8,7 @@ authors              = [
 ]
 description          = "Allocation-free, sample-rate independent Pink Trombone vocal tract synthesizer with phonemes and text-to-speech, made for synthie"
 repository.workspace = true
+homepage.workspace   = true
 license.workspace = true
 readme               = "README.md"
 rust-version         = "1.88"

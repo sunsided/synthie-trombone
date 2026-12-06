@@ -1,5 +1,13 @@
 # synthie-trombone
 
+[![crates.io](https://img.shields.io/crates/v/synthie-trombone.svg)](https://crates.io/crates/synthie-trombone)
+[![docs.rs](https://img.shields.io/docsrs/synthie-trombone)](https://docs.rs/synthie-trombone)
+[![CI](https://github.com/sunsided/synthie-trombone/actions/workflows/ci.yml/badge.svg)](https://github.com/sunsided/synthie-trombone/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/sunsided/synthie-trombone/graph/badge.svg)](https://codecov.io/gh/sunsided/synthie-trombone)
+[![MSRV](https://img.shields.io/crates/msrv/synthie-trombone)](https://crates.io/crates/synthie-trombone)
+[![License](https://img.shields.io/crates/l/synthie-trombone)](https://github.com/sunsided/synthie-trombone#license)
+[![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-success.svg)](https://github.com/rust-secure-code/safety-dance/)
+
 A real-time [Pink Trombone](https://dood.al/pinktrombone/) vocal tract
 synthesizer for Rust, made for [synthie](https://crates.io/crates/synthie):
 play it like an instrument, shape vowels and consonants, or type text and

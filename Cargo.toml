@@ -8,6 +8,7 @@ edition    = "2024"
 authors    = ["Markus Mayer <widemeadows@gmail.com>"]
 license    = "EUPL-1.2"
 repository = "https://github.com/sunsided/synthie-trombone"
+homepage   = "https://sunsided.github.io/synthie-trombone/"
 
 [workspace.dependencies]
 anyhow            = "1"
