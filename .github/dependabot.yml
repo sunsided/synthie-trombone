@@ -8,6 +8,11 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
+    groups:
+      cargo-major:
+        update-types: [major]
+      cargo-minor-patch:
+        update-types: [minor, patch]
     labels:
       - dependencies
     commit-message:
@@ -23,6 +28,11 @@ updates:
     open-pull-requests-limit: 5
     labels:
       - dependencies
+    groups:
+      actions-major:
+        update-types: [major]
+      actions-minor-patch:
+        update-types: [minor, patch]
     commit-message:
       prefix: "CI/CD"
 
@@ -33,6 +43,11 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
+    groups:
+      npm-major:
+        update-types: [major]
+      npm-minor-patch:
+        update-types: [minor, patch]
     labels:
       - dependencies
     commit-message:

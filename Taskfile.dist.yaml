@@ -51,6 +51,7 @@ tasks:
       - task: lint:clippy
       - task: lint:separators
       - task: lint:readme
+      - task: lint:typos
       - task: lint:actions
 
   lint:clippy:
@@ -66,6 +67,7 @@ tasks:
     aliases: [fix]
     cmds:
       - cargo clippy --workspace --all-targets --all-features --fix --allow-dirty --allow-staged
+      - typos --write-changes
       - task: fmt
 
   lint:separators:
@@ -84,6 +86,14 @@ tasks:
           echo "use absolute URLs for these links (docs/readme.md)"
           exit 1
         fi
+
+  lint:typos:
+    desc: Spell-check code and docs
+    preconditions:
+      - sh: command -v typos
+        msg: "typos not found - cargo install --locked typos-cli"
+    cmds:
+      - typos
 
   lint:branch:
     desc: Check the branch name against the branching model (BRANCH=..., default current)
