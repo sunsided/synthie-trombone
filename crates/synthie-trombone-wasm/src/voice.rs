@@ -23,7 +23,7 @@ impl Engine {
     }
 
     /// Current voice settings as `[pitch, tractLength, tenseness,
-    /// expressiveness, rate, vibrato, jitter, nasality]`.
+    /// expressiveness, rate, vibrato, jitter, nasality, larynx, lips]`.
     #[must_use]
     pub fn settings(&self) -> Vec<f32> {
         let s = &self.settings;
@@ -36,6 +36,8 @@ impl Engine {
             s.vibrato,
             s.jitter,
             s.nasality,
+            s.larynx,
+            s.lips,
         ]
     }
 
@@ -44,6 +46,20 @@ impl Engine {
     pub fn set_tract_length(&mut self, length: f32) {
         self.settings.tract_length = length;
         self.performer.voice_mut().set_tract_length(length);
+    }
+
+    /// Larynx height, `-1` raised to `1` lowered.
+    #[wasm_bindgen(js_name = setLarynx)]
+    pub fn set_larynx(&mut self, height: f32) {
+        self.settings.larynx = height;
+        self.performer.voice_mut().set_larynx(height);
+    }
+
+    /// Lip protrusion, `0` neutral to `1` protruded.
+    #[wasm_bindgen(js_name = setLips)]
+    pub fn set_lips(&mut self, protrusion: f32) {
+        self.settings.lips = protrusion;
+        self.performer.voice_mut().set_lips(protrusion);
     }
 
     /// Speaking rate.

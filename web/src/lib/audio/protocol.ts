@@ -1,6 +1,6 @@
 // Messages between the main thread and the "trombone" AudioWorklet.
 
-export type Setting = 'tractLength' | 'rate';
+export type Setting = 'tractLength' | 'larynx' | 'lips' | 'rate';
 
 export type ToWorklet =
 	| { type: 'noteOn'; note: number }
@@ -23,7 +23,7 @@ export type ToWorklet =
 	| { type: 'midi'; data: Uint8Array }
 	| { type: 'stop' };
 
-/** `[pitch, tractLength, tenseness, expressiveness, rate, vibrato, jitter, nasality]` */
+/** `[pitch, tractLength, tenseness, expressiveness, rate, vibrato, jitter, nasality, larynx, lips]` */
 export type SettingsTuple = number[];
 
 export type FromWorklet =

@@ -22,11 +22,14 @@ export interface VoiceSettings {
 	vibrato: number;
 	jitter: number;
 	nasality: number;
+	larynx: number;
+	lips: number;
 }
 
 function toSettings(t: SettingsTuple): VoiceSettings {
-	const [pitch, tractLength, tenseness, expressiveness, rate, vibrato, jitter, nasality] = t;
-	return { pitch, tractLength, tenseness, expressiveness, rate, vibrato, jitter, nasality };
+	const [pitch, tractLength, tenseness, expressiveness, rate, vibrato, jitter, nasality, larynx, lips] =
+		t;
+	return { pitch, tractLength, tenseness, expressiveness, rate, vibrato, jitter, nasality, larynx, lips };
 }
 
 export class Voice {

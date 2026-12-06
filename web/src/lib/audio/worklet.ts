@@ -71,6 +71,8 @@ class TromboneProcessor extends AudioWorkletProcessor {
 				case 'setting':
 					switch (msg.key) {
 						case 'tractLength': e.setTractLength(msg.value); break;
+						case 'larynx': e.setLarynx(msg.value); break;
+						case 'lips': e.setLips(msg.value); break;
 						case 'rate': e.setRate(msg.value); break;
 					}
 					break;
