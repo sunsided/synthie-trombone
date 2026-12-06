@@ -3,9 +3,12 @@
 //! One [`Engine`] lives in an AudioWorklet: a [`Trombone`] played like an
 //! instrument, a [`Speaker`] for typed text, and synthie's reverb. The main
 //! thread drives it with setters and reads the tract shape back through the
-//! `fill_*` methods for drawing.
+//! `fill_*` methods for drawing. MIDI controllers play it too: the page
+//! forwards Web MIDI messages to [`Engine::midi`].
 
 use synthie::audio::fx::Reverb;
+use synthie::midi::MidiMessage;
+use synthie_trombone::midi::MidiPlayer;
 use synthie_trombone::speech::{Speaker, Utterance};
 use synthie_trombone::{
     BLADE_START, Constriction, LIP_START, N, NOSE_LEN, NOSE_START, Preset, TIP_START, Trombone,
@@ -21,6 +24,7 @@ const TOUCH_SLOTS: [usize; 2] = [2, 3];
 pub struct Engine {
     voice: Trombone,
     speaker: Speaker,
+    midi: MidiPlayer,
     reverb: Reverb,
     reverb_mix: f32,
     settings: VoiceSettings,
@@ -50,6 +54,7 @@ impl Engine {
         Engine {
             voice,
             speaker: Speaker::new(),
+            midi: MidiPlayer::new(),
             reverb,
             reverb_mix: 0.2,
             tenseness: settings.tenseness,
@@ -83,6 +88,18 @@ impl Engine {
         self.stop_speaking();
         self.voice.set_note(note);
         self.voice.note_on();
+    }
+
+    /// Play one raw message from a MIDI controller; messages the player
+    /// has no use for are ignored. A key or pad interrupts speech.
+    pub fn midi(&mut self, bytes: &[u8]) {
+        let Some(message) = MidiMessage::parse(bytes) else {
+            return;
+        };
+        if matches!(message, MidiMessage::NoteOn { .. }) {
+            self.stop_speaking();
+        }
+        self.midi.play(&mut self.voice, message);
     }
 
     /// Stop phonating.

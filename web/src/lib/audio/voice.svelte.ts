@@ -38,6 +38,8 @@ export class Voice {
 	presets = $state<string[]>([]);
 	preset = $state('deep');
 	settings = $state<VoiceSettings | null>(null);
+	/** Names of the MIDI inputs playing the voice. */
+	midiInputs = $state<string[]>([]);
 	/** MIDI note the voicebox and speech start from. */
 	baseNote = $state(45);
 
@@ -98,11 +100,41 @@ export class Voice {
 			this.#node = node;
 			this.analyser = analyser;
 			this.awake = true;
+			void this.#connectMidi();
 		} catch (e) {
 			this.error = `Audio could not start: ${(e as Error)?.message ?? e}`;
 		} finally {
 			this.starting = false;
 		}
+	}
+
+	/**
+	 * Play the voice from every MIDI input, including ones plugged in later.
+	 * Without Web MIDI, or without the player's permission, the page plays
+	 * as before.
+	 */
+	async #connectMidi() {
+		if (!navigator.requestMIDIAccess) return;
+		let access: MIDIAccess;
+		try {
+			access = await navigator.requestMIDIAccess();
+		} catch {
+			return;
+		}
+		const listen = () => {
+			const names: string[] = [];
+			for (const input of access.inputs.values()) {
+				// ALSA's loopback port, which a player never sends through.
+				if (input.name?.startsWith('Midi Through')) continue;
+				input.onmidimessage = ({ data }) => {
+					if (data) this.send({ type: 'midi', data });
+				};
+				names.push(input.name ?? 'MIDI input');
+			}
+			this.midiInputs = names;
+		};
+		listen();
+		access.onstatechange = listen;
 	}
 
 	#receive(msg: FromWorklet) {

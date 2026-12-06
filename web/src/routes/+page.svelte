@@ -142,6 +142,12 @@
 				Keys <kbd>a</kbd>–<kbd>;</kbd> play notes, <kbd>z</kbd>/<kbd>x</kbd> shift the octave,
 				<kbd>Space</kbd> silences.
 			</p>
+			{#if voice.midiInputs.length}
+				<p>
+					MIDI: {voice.midiInputs.join(', ')}. Keys sing, pads shape vowels and consonants, knobs move
+					the tongue and throat.
+				</p>
+			{/if}
 			<p>
 				After <a href="https://dood.al/pinktrombone/">Pink Trombone</a> by Neil Thapen. Rust and
 				WebAssembly: <a href="https://github.com/sunsided/synthie-trombone">synthie-trombone</a>.
