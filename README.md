@@ -77,10 +77,10 @@ send the same messages:
 | sustain pedal (CC 64) | hold the note after the key comes up |
 | joystick left/right (pitch bend) | bend ±2 semitones |
 | joystick up/down (CC 1) | vibrato depth |
-| knobs, bank A (CC 70–73) | tongue position, tongue height, tenseness, nasality |
-| knobs, bank B (CC 74–77) | tract length, lip opening, jitter, glide speed |
+| knobs, bank A (CC 70–73) | tongue position, tongue height, tenseness, jitter |
+| knobs, bank B (CC 74–77) | tract length, lip opening, nasality, glide speed |
 | pads, bank A (channel 10, notes 36–43) | vowels IY IH EH AE AA AO UW ER |
-| pads, bank B (channel 10, notes 44–51) | consonants B D G M N L S SH, held while the pad is down |
+| pads, bank B (channel 10, notes 44–51) | consonants B D G M N NG L S, held while the pad is down |
 
 A consonant pad opens back into the last vowel pad when you let go, so
 holding `B`, singing and letting go gives "ba". The octave buttons and the

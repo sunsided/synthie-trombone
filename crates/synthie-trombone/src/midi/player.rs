@@ -48,9 +48,9 @@ pub const PADS: [Phoneme; 16] = [
     Phoneme::G,
     Phoneme::M,
     Phoneme::N,
+    Phoneme::Ng,
     Phoneme::L,
     Phoneme::S,
-    Phoneme::Sh,
 ];
 
 /// Plays a [`Trombone`] from live MIDI.
@@ -64,10 +64,10 @@ pub const PADS: [Phoneme; 16] = [
 /// | sustain pedal | CC 64 | holds the note after its key comes up |
 /// | pitch bend (joystick left/right) | pitch bend | ±2 semitones |
 /// | mod wheel (joystick up/down) | CC 1 | vibrato depth |
-/// | knobs, bank A | CC 70–73 | tongue position, tongue height, tenseness, nasality |
-/// | knobs, bank B | CC 74–77 | tract length, lip opening, jitter, glide speed |
+/// | knobs, bank A | CC 70–73 | tongue position, tongue height, tenseness, jitter |
+/// | knobs, bank B | CC 74–77 | tract length, lip opening, nasality, glide speed |
 /// | pads, bank A | notes 36–43, channel 10 | vowels `IY IH EH AE AA AO UW ER` |
-/// | pads, bank B | notes 44–51, channel 10 | consonants `B D G M N L S SH`, held while the pad is down |
+/// | pads, bank B | notes 44–51, channel 10 | consonants `B D G M N NG L S`, held while the pad is down |
 ///
 /// A consonant pad shapes the tract while it is held and returns to the last
 /// vowel pad when it comes up, so a stop pad bursts on release: hold `B`,
@@ -258,16 +258,16 @@ impl MidiPlayer {
             0 => voice.set_tongue(span(&TONGUE_INDEX), diameter),
             1 => voice.set_tongue(index, span(&TONGUE_DIAMETER)),
             2 => voice.set_tenseness(amount),
-            3 => {
-                self.velum = amount;
-                voice.set_velum(amount);
-            }
+            3 => voice.set_jitter(amount * MAX_JITTER),
             4 => voice.set_tract_length(span(&TRACT_LENGTH)),
             5 => voice.set_constriction(
                 SLOT_LIPS,
                 (amount < 1.0).then(|| Constriction::new(LIPS, amount * LIPS_OPEN)),
             ),
-            6 => voice.set_jitter(amount * MAX_JITTER),
+            6 => {
+                self.velum = amount;
+                voice.set_velum(amount);
+            }
             7 => voice.set_glide(GLIDE.0 * powf(GLIDE.1 / GLIDE.0, amount)),
             _ => {}
         }
@@ -350,6 +350,17 @@ mod tests {
     }
 
     #[test]
+    fn the_ng_pad_opens_the_nose_and_closes_the_back_of_the_mouth() {
+        let (mut voice, mut player) = setup();
+        send(&mut voice, &mut player, &[0x99, 49, 100]);
+        assert_eq!(
+            voice.constriction(0),
+            Phoneme::Ng.articulation().constriction
+        );
+        assert_eq!(PADS[13], Phoneme::Ng);
+    }
+
+    #[test]
     fn a_consonant_pad_returns_to_the_vowel_pad() {
         let (mut voice, mut player) = setup();
         send(&mut voice, &mut player, &[0x99, 36, 100]); // IY
@@ -367,7 +378,7 @@ mod tests {
     #[test]
     fn pads_keep_the_nasality_knob() {
         let (mut voice, mut player) = setup();
-        send(&mut voice, &mut player, &[0xB0, 73, 127]);
+        send(&mut voice, &mut player, &[0xB0, 76, 127]);
         send(&mut voice, &mut player, &[0x99, 40, 100]); // AA
         // The velum moves there over a few blocks.
         let mut buf = [0.0; 480];
