@@ -1,0 +1,33 @@
+[package]
+name    = "synthie-trombone-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+# A separate workspace: cargo-fuzz builds it with nightly and its own flags.
+[workspace]
+
+[dependencies]
+libfuzzer-sys    = "0.4"
+synthie-trombone = { path = "../crates/synthie-trombone" }
+
+[[bin]]
+name  = "midi_file"
+path  = "fuzz_targets/midi_file.rs"
+test  = false
+doc   = false
+bench = false
+
+[[bin]]
+name  = "speech_text"
+path  = "fuzz_targets/speech_text.rs"
+test  = false
+doc   = false
+bench = false
+
+# Copied from the root workspace; `workspace = true` does not reach a separate workspace.
+[lints.clippy]
+pedantic = "warn"

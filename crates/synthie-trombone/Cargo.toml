@@ -33,6 +33,14 @@ libm  = { workspace = true, optional = true }
 serde = { version = "1", default-features = false, features = ["derive"], optional = true }
 synthie = { workspace = true, optional = true }
 
+[[bench]]
+name    = "render"
+harness = false
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
 [[example]]
 name = "vowels"
 path = "examples/vowels.rs"
@@ -50,3 +58,7 @@ required-features = ["std"]
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
+proptest  = { version = "1.12.0", default-features = false, features = ["std"] }

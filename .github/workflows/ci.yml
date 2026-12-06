@@ -231,6 +231,27 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       - uses: obi1kenobi/cargo-semver-checks-action@ca1782ea2c032f531b2c3fc696c447fa4962536d # v2.10
 
+  fuzz:
+    name: fuzz targets build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: nightly
+          components: rustfmt, clippy
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-fuzz
+      - run: cargo +nightly fuzz build
+        working-directory: fuzz
+      - run: cargo fmt --all --check && cargo +nightly clippy --all-targets -- -D warnings
+        working-directory: fuzz
+
   web:
     name: web app (svelte-check, build)
     runs-on: ubuntu-latest
