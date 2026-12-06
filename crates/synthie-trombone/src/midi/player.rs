@@ -119,6 +119,8 @@ pub struct MidiPlayer {
     tenseness: Option<f32>,
     /// Glide speed the knob set last. `None` after [`MidiPlayer::take_glide`].
     glide: Option<f32>,
+    /// Vibrato depth the mod wheel set last. `None` after [`MidiPlayer::take_vibrato`].
+    vibrato: Option<f32>,
 }
 
 impl MidiPlayer {
@@ -151,7 +153,10 @@ impl MidiPlayer {
             } => {
                 let amount = f32::from(value) / 127.0;
                 match controller {
-                    MOD_WHEEL => voice.set_vibrato(amount * MAX_VIBRATO, VIBRATO_HZ),
+                    MOD_WHEEL => {
+                        self.vibrato = Some(amount * MAX_VIBRATO);
+                        voice.set_vibrato(amount * MAX_VIBRATO, VIBRATO_HZ);
+                    }
                     SUSTAIN => self.set_sustain(voice, value >= 64),
                     ALL_SOUND_OFF | ALL_NOTES_OFF => self.all_notes_off(voice),
                     _ => self.turn_knob(voice, controller, amount),
@@ -295,6 +300,15 @@ impl MidiPlayer {
     /// that changes the voice for speech keeps this value to restore it later.
     pub fn take_glide(&mut self) -> Option<f32> {
         self.glide.take()
+    }
+
+    /// Removes and returns the vibrato depth that the mod wheel set.
+    ///
+    /// Returns `None` if the wheel did not move since the last call. The player
+    /// sets the vibrato at a fixed 5.5 Hz. A caller with its own vibrato rate
+    /// applies the depth again at that rate.
+    pub fn take_vibrato(&mut self) -> Option<f32> {
+        self.vibrato.take()
     }
 
     /// Moves `voice` to `a` and keeps the velum at least as open as [`MidiPlayer::velum`].

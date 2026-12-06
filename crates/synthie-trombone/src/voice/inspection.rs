@@ -4,6 +4,12 @@ use super::Trombone;
 use crate::tract::{N, NOSE_LEN};
 
 impl Trombone {
+    /// Vibrato rate in Hz that the last [`Trombone::set_vibrato`] set.
+    #[cfg(test)]
+    pub(crate) fn vibrato_hz(&self) -> f32 {
+        self.glottis.vibrato_frequency
+    }
+
     /// Current oral tract diameters, glottis to lips.
     #[must_use]
     pub fn diameters(&self) -> &[f32; N] {

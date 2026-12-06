@@ -291,8 +291,13 @@ impl Performer {
         }
     }
 
-    /// Keeps the tenseness and glide that the MIDI knobs set as instrument settings.
+    /// Keeps the tenseness and glide that the MIDI knobs set as instrument
+    /// settings, and applies the mod wheel depth at the vibrato rate of the voice.
     fn keep_knob_settings(&mut self) {
+        if let Some(depth) = self.midi.take_vibrato() {
+            self.set_vibrato(depth);
+        }
+
         if let Some(tenseness) = self.midi.take_tenseness() {
             self.instrument.tenseness = tenseness;
         }
@@ -410,6 +415,18 @@ mod tests {
         say(&mut p, "Hi.");
         run(&mut p, 2.0);
         assert!(p.voice().velum() > 0.95, "velum {}", p.voice().velum());
+    }
+
+    #[test]
+    fn the_mod_wheel_keeps_the_vibrato_rate_of_the_voice() {
+        let mut p = performer();
+        p.set_voice(&crate::Preset::Child.into());
+        send(&mut p, &[0xB0, 1, 127]);
+        assert!(
+            (p.voice().vibrato_hz() - 6.0).abs() < f32::EPSILON,
+            "the mod wheel sets {} Hz, the Child voice has 6 Hz",
+            p.voice().vibrato_hz()
+        );
     }
 
     #[test]
