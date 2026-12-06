@@ -56,8 +56,13 @@
 		if (!touched) cycling = true;
 	}
 
-	// The terminal app's piano row, starting at the C below the voice's pitch.
-	const PIANO = 'awsedftgyhujkolp;';
+	// The terminal app's piano row (`awsedftgyhujkolp;`), starting at the C below
+	// the voice's pitch. Matched by physical key, so Shift or the layout cannot
+	// change which key releases a note.
+	const PIANO = [
+		'KeyA', 'KeyW', 'KeyS', 'KeyE', 'KeyD', 'KeyF', 'KeyT', 'KeyG', 'KeyY',
+		'KeyH', 'KeyU', 'KeyJ', 'KeyK', 'KeyO', 'KeyL', 'KeyP', 'Semicolon'
+	];
 	let octaveShift = $state(0);
 	let held = $state<string | null>(null);
 
@@ -66,12 +71,12 @@
 		if (!voice.awake || e.metaKey || e.ctrlKey || e.altKey) return;
 		if (target?.closest('textarea, input, select')) return;
 		const key = e.key.toLowerCase();
-		const semi = PIANO.indexOf(key);
+		const semi = PIANO.indexOf(e.code);
 		if (semi >= 0) {
 			e.preventDefault();
 			if (e.repeat) return;
 			const c = voice.baseNote - (((voice.baseNote % 12) + 12) % 12) + 12 * octaveShift;
-			held = key;
+			held = e.code;
 			voice.noteOn(c + semi);
 		} else if (key === 'z') {
 			octaveShift = Math.max(-2, octaveShift - 1);
@@ -79,16 +84,19 @@
 			octaveShift = Math.min(2, octaveShift + 1);
 		} else if (key === ' ') {
 			e.preventDefault();
-			drone = !drone;
-			voice.noteOff();
+			drone = false;
+			voice.stop();
 		}
 	}
 
 	function keyup(e: KeyboardEvent) {
-		if (held && e.key.toLowerCase() === held) {
-			held = null;
-			voice.noteOff();
-		}
+		if (held && e.code === held) release();
+	}
+
+	/** Let go of the held note, also when the window loses its keyup. */
+	function release() {
+		held = null;
+		voice.noteOff();
 	}
 </script>
 
@@ -103,6 +111,7 @@
 <svelte:window
 	onkeydown={keydown}
 	onkeyup={keyup}
+	onblur={() => held && release()}
 	onpointerdowncapture={() => voice.awake && interacted()}
 	onkeydowncapture={() => voice.awake && interacted()}
 />
