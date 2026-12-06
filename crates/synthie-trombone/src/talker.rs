@@ -34,9 +34,14 @@ const TAIL: f32 = 0.25;
 /// where `render` runs.
 #[derive(Clone, Debug)]
 pub struct Talker {
+    /// The synthesizer that produces the samples.
     voice: Trombone,
+    /// Plays one utterance at a time on [`Self::voice`].
     speaker: Speaker,
+    /// The voice settings. [`Self::compile`] uses their prosody.
     settings: VoiceSettings,
+    /// Utterances that wait for the speaker, oldest first. Never holds an
+    /// empty utterance.
     queue: VecDeque<Utterance>,
 }
 
@@ -150,7 +155,11 @@ impl Talker {
 
     /// [`bake`](Self::bake) for a compiled utterance.
     #[must_use]
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the duration is not negative and the sample rate is positive. `as` saturates a value that is too large"
+    )]
     pub fn bake_utterance(&mut self, utterance: Utterance) -> Vec<f32> {
         self.queue.clear();
         self.speaker.stop(&mut self.voice);
@@ -185,8 +194,12 @@ pub fn bake(text: &str, voice: impl Into<VoiceSettings>, sample_rate: f32) -> Ve
 mod tests {
     use super::*;
 
+    /// Returns the root mean square level of `x`. An empty slice gives 0.
     fn rms(x: &[f32]) -> f32 {
-        #[allow(clippy::cast_precision_loss)]
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "test buffers hold fewer than 2^24 samples, so the count is exact in f32"
+        )]
         let n = x.len().max(1) as f32;
         (x.iter().map(|v| v * v).sum::<f32>() / n).sqrt()
     }
