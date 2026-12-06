@@ -42,13 +42,14 @@ impl Trombone {
 
     /// One sample at the internal rate.
     ///
-    /// At the start of each block, the glottis and the tract update their
-    /// parameters. The tract runs two steps per call, at twice the internal
+    /// At the start of each block, the tract size glides, and the glottis
+    /// and the tract update their parameters. The tract runs two steps per call, at twice the internal
     /// rate. If the output is not finite, the waveguide and the glottis
     /// reset, and the sample is 0.
     fn internal_sample(&mut self) -> f32 {
         if self.block_pos == 0 {
             let dt = f32::from(BLOCK) / self.internal_rate;
+            self.glide_shape(dt);
             self.glottis.update_block(dt, &self.simplex);
             self.tract.update_block(dt);
         }

@@ -3,7 +3,8 @@
 //!
 //! The `impl Trombone` blocks live in submodules, one per concern:
 //!
-//! - [`pitch`]: voicing gate, pitch, glide and tract length.
+//! - [`pitch`]: voicing gate, pitch and glide.
+//! - [`shape`]: tract length, larynx height and lip protrusion.
 //! - [`articulation`]: tongue, constrictions, velum and phonemes.
 //! - [`inspection`]: read-only tract state for display.
 //! - [`audio`]: sample generation and output gain.
@@ -12,6 +13,7 @@ mod articulation;
 mod audio;
 mod inspection;
 mod pitch;
+mod shape;
 
 use crate::glottis::Glottis;
 use crate::math::exp;
@@ -19,6 +21,7 @@ use crate::noise::{BandPass, Rng, Simplex};
 use crate::tract::Tract;
 use crate::{INTERNAL_RATE, MIN_SAMPLE_RATE};
 use core::f32::consts::PI;
+use shape::Shape;
 
 /// Internal samples per parameter block.
 ///
@@ -59,10 +62,13 @@ pub struct Trombone {
 
     /// Output sample rate in Hz. Finite and at least [`MIN_SAMPLE_RATE`].
     sample_rate: f32,
-    /// Model sample rate in Hz: [`INTERNAL_RATE`] divided by the tract length.
+    /// Model sample rate in Hz: [`INTERNAL_RATE`] divided by the physical
+    /// tract length (length times the larynx and lip stretch).
     internal_rate: f32,
-    /// Tract length relative to the native tract, from 0.5 to 1.6.
-    tract_length: f32,
+    /// Current tract size. It glides to [`Self::shape_target`] per block.
+    shape: Shape,
+    /// Tract size the setters asked for.
+    shape_target: Shape,
     /// Internal samples per output sample: `internal_rate / sample_rate`.
     step: f64,
     /// Resampler position between `prev` and `cur`, in internal samples.
@@ -121,7 +127,8 @@ impl Trombone {
             block_pos: 0,
             sample_rate,
             internal_rate: INTERNAL_RATE,
-            tract_length: 1.0,
+            shape: Shape::NATIVE,
+            shape_target: Shape::NATIVE,
             step: f64::from(INTERNAL_RATE) / f64::from(sample_rate),
             frac: 1.0,
             prev: 0.0,
@@ -142,9 +149,11 @@ impl Trombone {
 
     /// Silence all sound now and restart the noise from the seed.
     ///
-    /// Articulation and settings stay. A held note or fricative thus starts
+    /// Articulation and settings stay; a gliding tract size jumps to its
+    /// target. A held note or fricative thus starts
     /// again from silence, and equal input after a reset gives equal audio.
     pub fn reset(&mut self) {
+        self.snap_shape();
         self.glottis.reset();
         self.tract.reset_waves();
         self.tract.silence_turbulence();
@@ -296,6 +305,74 @@ mod tests {
     }
 
     #[test]
+    fn neutral_larynx_and_lips_are_the_default() {
+        let mut a = Trombone::with_seed(44_100.0, 3);
+        let mut b = Trombone::with_seed(44_100.0, 3);
+        b.set_larynx(0.7);
+        b.set_lips(0.4);
+        b.set_larynx(0.0);
+        b.set_lips(0.0);
+        a.note_on();
+        b.note_on();
+        assert_eq!(render(&mut a, 0.2), render(&mut b, 0.2));
+    }
+
+    #[test]
+    fn reset_lands_on_the_target_size() {
+        let mut a = Trombone::with_seed(44_100.0, 3);
+        a.set_tract_length(0.7);
+        a.set_larynx(-0.5);
+        a.reset();
+        let mut b = a.clone();
+        b.reset();
+        assert_eq!(render(&mut a, 0.2), render(&mut b, 0.2));
+    }
+
+    /// Largest step between two neighbouring samples of `x`.
+    fn max_step(x: &[f32]) -> f32 {
+        x.windows(2).fold(0.0, |m, w| m.max((w[1] - w[0]).abs()))
+    }
+
+    /// A singing voice past its onset, and the largest sample step of a
+    /// steady note, as the click reference.
+    fn singing() -> (Trombone, f32) {
+        let mut t = Trombone::new(48_000.0);
+        t.set_vibrato(0.0, 0.0);
+        t.articulate_phoneme(Phoneme::Aa);
+        t.note_on();
+        render(&mut t, 0.5);
+        let steady = max_step(&render(&mut t, 0.5));
+        (t, steady)
+    }
+
+    #[test]
+    fn sweeping_the_size_does_not_click() {
+        let (mut t, steady) = singing();
+        let mut worst = 0.0f32;
+        for k in 0..=100u8 {
+            let x = f32::from(k) / 100.0;
+            t.set_tract_length(0.5 + 1.1 * x);
+            t.set_larynx(2.0 * x - 1.0);
+            t.set_lips(1.0 - x);
+            worst = worst.max(max_step(&render(&mut t, 0.01)));
+        }
+        assert!(worst < 2.0 * steady, "steady {steady}, sweep {worst}");
+    }
+
+    #[test]
+    fn jumping_the_size_does_not_click() {
+        let (mut t, steady) = singing();
+        let mut worst = 0.0f32;
+        for (length, larynx, lips) in [(1.6, 1.0, 1.0), (0.5, -1.0, 0.0), (1.0, 0.0, 0.5)] {
+            t.set_tract_length(length);
+            t.set_larynx(larynx);
+            t.set_lips(lips);
+            worst = worst.max(max_step(&render(&mut t, 0.2)));
+        }
+        assert!(worst < 2.0 * steady, "steady {steady}, jumps {worst}");
+    }
+
+    #[test]
     #[should_panic(expected = "MIN_SAMPLE_RATE")]
     fn rejects_a_sample_rate_below_the_minimum() {
         let _ = Trombone::new(20.0);
@@ -380,6 +457,40 @@ mod tests {
             render(&mut t, 0.6);
             let f = lpc::formants(&render(&mut t, 0.4), sr, 5000.0);
             (f[0], f[1])
+        }
+
+        /// F1 and F2 of a sustained phoneme with larynx height and lip
+        /// protrusion at the native tract length.
+        fn warped(p: Phoneme, larynx: f32, lips: f32) -> (f32, f32) {
+            let sr = 16_000.0;
+            let mut t = Trombone::new(sr);
+            t.set_larynx(larynx);
+            t.set_lips(lips);
+            t.set_frequency(100.0);
+            t.set_vibrato(0.0, 0.0);
+            t.articulate_phoneme(p);
+            t.note_on();
+            render(&mut t, 0.6);
+            let f = lpc::formants(&render(&mut t, 0.4), sr, 5000.0);
+            (f[0], f[1])
+        }
+
+        #[test]
+        fn lower_larynx_lowers_f1_and_f2() {
+            let (n1, n2) = warped(Phoneme::Ax, 0.0, 0.0);
+            let (l1, l2) = warped(Phoneme::Ax, 1.0, 0.0);
+            let (r1, r2) = warped(Phoneme::Ax, -1.0, 0.0);
+            std::println!("raised {r1}/{r2}  neutral {n1}/{n2}  lowered {l1}/{l2}");
+            assert!(l1 < n1 && l2 < n2, "neutral {n1}/{n2}, lowered {l1}/{l2}");
+            assert!(r1 > n1 && r2 > n2, "neutral {n1}/{n2}, raised {r1}/{r2}");
+        }
+
+        #[test]
+        fn protruded_lips_lower_f2_of_oo() {
+            let (_, n2) = warped(Phoneme::Uw, 0.0, 0.0);
+            let (_, p2) = warped(Phoneme::Uw, 0.0, 1.0);
+            std::println!("UW F2 neutral {n2}, protruded {p2}");
+            assert!(p2 < n2, "neutral {n2}, protruded {p2}");
         }
 
         /// F1 and F2 of a sustained vowel with the native tract length.

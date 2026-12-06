@@ -177,7 +177,7 @@ impl Glottis {
         if rate.to_bits() != self.rate.to_bits() {
             self.rate = rate;
             self.dt = 1.0 / rate;
-            self.aspiration = BandPass::new(500.0, 0.5, rate);
+            self.aspiration.tune(500.0, 0.5, rate);
         }
     }
 

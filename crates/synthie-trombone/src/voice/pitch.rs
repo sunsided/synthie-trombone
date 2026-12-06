@@ -1,10 +1,8 @@
 //! Voicing gate, pitch, glide and other glottis settings of [`Trombone`].
 
 use super::Trombone;
-use crate::INTERNAL_RATE;
 use crate::glottis::{DEFAULT_ATTACK, DEFAULT_RELEASE};
 use crate::math::midi_to_hz;
-use crate::noise::BandPass;
 
 /// Slowest glide speed that [`Trombone::set_glide`] accepts.
 ///
@@ -118,32 +116,6 @@ impl Trombone {
     pub fn reset_voicing_rates(&mut self) {
         self.glottis.attack = DEFAULT_ATTACK;
         self.glottis.release = DEFAULT_RELEASE;
-    }
-
-    /// Vocal tract length relative to the model's native tract (`1.0`,
-    /// about 17 cm); `0.7` is a small speaker such as a child. Clamped to
-    /// `0.5‥1.6`. Shorter tracts raise all formants. CPU cost scales with
-    /// `1 / length`.
-    pub fn set_tract_length(&mut self, length: f32) {
-        if !length.is_finite() {
-            return;
-        }
-        let length = length.clamp(0.5, 1.6);
-        if length.to_bits() == self.tract_length.to_bits() {
-            return;
-        }
-        self.tract_length = length;
-        self.internal_rate = INTERNAL_RATE / length;
-        self.step = f64::from(self.internal_rate) / f64::from(self.sample_rate);
-        self.glottis.set_rate(self.internal_rate);
-        self.tract.set_rate(self.internal_rate);
-        self.frication = BandPass::new(1000.0, 0.5, self.internal_rate);
-    }
-
-    /// Vocal tract length (see [`set_tract_length`](Self::set_tract_length)).
-    #[must_use]
-    pub fn tract_length(&self) -> f32 {
-        self.tract_length
     }
 
     /// Small random pitch jitter, `1.0` natural (default), `0.0` perfectly
