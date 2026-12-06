@@ -306,6 +306,12 @@ impl App {
             ']' => self.set_tenseness(self.tenseness + 0.05),
             '-' => self.set_vibrato(self.vibrato - 0.005),
             '=' => self.set_vibrato(self.vibrato + 0.005),
+            '{' => self.nudge_size(-0.05, 0.0, 0.0),
+            '}' => self.nudge_size(0.05, 0.0, 0.0),
+            '<' => self.nudge_size(0.0, -0.1, 0.0),
+            '>' => self.nudge_size(0.0, 0.1, 0.0),
+            '(' => self.nudge_size(0.0, 0.0, -0.1),
+            ')' => self.nudge_size(0.0, 0.0, 0.1),
             ',' => self.rate = (self.rate - 0.1).max(0.4),
             '.' => self.rate = (self.rate + 0.1).min(2.5),
             _ => {}
@@ -489,6 +495,17 @@ impl App {
     fn set_tenseness(&mut self, t: f32) {
         self.tenseness = t.clamp(0.0, 1.0);
         self.send(Cmd::Tenseness(self.tenseness));
+    }
+
+    /// Changes throat length, larynx height and lip protrusion by the given
+    /// steps, clamped to their ranges, and sends the new size to the voice.
+    fn nudge_size(&mut self, length: f32, larynx: f32, lips: f32) {
+        let s = &mut self.settings;
+        s.tract_length = (s.tract_length + length).clamp(0.5, 1.6);
+        s.larynx = (s.larynx + larynx).clamp(-1.0, 1.0);
+        s.lips = (s.lips + lips).clamp(0.0, 1.0);
+        let size = Cmd::Size(s.tract_length, s.larynx, s.lips);
+        self.send(size);
     }
 
     /// Sets the vibrato depth, clamped from 0 to 0.05.
