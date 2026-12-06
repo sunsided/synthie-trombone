@@ -31,6 +31,10 @@ const MAX_JITTER: f32 = 2.0;
 const GLIDE: (f32, f32) = (0.01, 1.0);
 /// Keys remembered for falling back to; older ones are forgotten.
 const MAX_HELD: usize = 16;
+/// Controller number of the All Sound Off channel mode message.
+const ALL_SOUND_OFF: u8 = 120;
+/// Controller number of the All Notes Off channel mode message.
+const ALL_NOTES_OFF: u8 = 123;
 
 /// What the pads articulate, first pad first: bank A vowels, bank B
 /// consonants.
@@ -66,6 +70,7 @@ pub const PADS: [Phoneme; 16] = [
 /// | mod wheel (joystick up/down) | CC 1 | vibrato depth |
 /// | knobs, bank A | CC 70–73 | tongue position, tongue height, tenseness, jitter |
 /// | knobs, bank B | CC 74–77 | tract length, lip opening, nasality, glide speed |
+/// | panic | CC 120, CC 123 | releases all keys and the pedal, and stops the note |
 /// | pads, bank A | notes 36–43, channel 10 | vowels `IY IH EH AE AA AO UW ER` |
 /// | pads, bank B | notes 44–51, channel 10 | consonants `B D G M N NG L S`, held while the pad is down |
 ///
@@ -110,6 +115,12 @@ pub struct MidiPlayer {
     vowel: Option<Phoneme>,
     /// Note of the consonant pad held down.
     consonant: Option<u8>,
+    /// Tenseness the knob set last, from 0 to 1. `None` after [`MidiPlayer::take_tenseness`].
+    tenseness: Option<f32>,
+    /// Glide speed the knob set last. `None` after [`MidiPlayer::take_glide`].
+    glide: Option<f32>,
+    /// Vibrato depth the mod wheel set last. `None` after [`MidiPlayer::take_vibrato`].
+    vibrato: Option<f32>,
 }
 
 impl MidiPlayer {
@@ -142,8 +153,12 @@ impl MidiPlayer {
             } => {
                 let amount = f32::from(value) / 127.0;
                 match controller {
-                    MOD_WHEEL => voice.set_vibrato(amount * MAX_VIBRATO, VIBRATO_HZ),
+                    MOD_WHEEL => {
+                        self.vibrato = Some(amount * MAX_VIBRATO);
+                        voice.set_vibrato(amount * MAX_VIBRATO, VIBRATO_HZ);
+                    }
                     SUSTAIN => self.set_sustain(voice, value >= 64),
+                    ALL_SOUND_OFF | ALL_NOTES_OFF => self.all_notes_off(voice),
                     _ => self.turn_knob(voice, controller, amount),
                 }
             }
@@ -200,6 +215,17 @@ impl MidiPlayer {
         }
     }
 
+    /// Releases all keys and the pedal, and stops the note.
+    ///
+    /// All Sound Off (CC 120) and All Notes Off (CC 123) call this. A
+    /// controller sends them to clear a note that sticks.
+    fn all_notes_off(&mut self, voice: &mut Trombone) {
+        self.len = 0;
+        self.sustain = false;
+        self.sustained = false;
+        voice.note_off();
+    }
+
     /// Set the voice to the current key plus the bend.
     fn retune(&self, voice: &mut Trombone) {
         if let Some(note) = self.note {
@@ -243,8 +269,50 @@ impl MidiPlayer {
         self.articulate(voice, &vowel);
     }
 
-    /// Move to `a`, keeping the velum at least as open as the knob set it.
-    fn articulate(&self, voice: &mut Trombone, a: &Articulation) {
+    /// Velum openness that the nasality knob or [`MidiPlayer::set_velum`] set last.
+    ///
+    /// The value is from 0 (closed) to 1 (open). Each articulation opens the
+    /// velum at least this far.
+    #[must_use]
+    pub fn velum(&self) -> f32 {
+        self.velum
+    }
+
+    /// Sets the velum openness of the player and of `voice`, from 0 (closed) to 1 (open).
+    ///
+    /// Later articulations keep the velum at least this open.
+    pub fn set_velum(&mut self, voice: &mut Trombone, openness: f32) {
+        self.velum = openness;
+        voice.set_velum(openness);
+    }
+
+    /// Removes and returns the tenseness that the tenseness knob set.
+    ///
+    /// Returns `None` if the knob did not move since the last call. A caller
+    /// that changes the voice for speech keeps this value to restore it later.
+    pub fn take_tenseness(&mut self) -> Option<f32> {
+        self.tenseness.take()
+    }
+
+    /// Removes and returns the glide speed that the glide knob set.
+    ///
+    /// Returns `None` if the knob did not move since the last call. A caller
+    /// that changes the voice for speech keeps this value to restore it later.
+    pub fn take_glide(&mut self) -> Option<f32> {
+        self.glide.take()
+    }
+
+    /// Removes and returns the vibrato depth that the mod wheel set.
+    ///
+    /// Returns `None` if the wheel did not move since the last call. The player
+    /// sets the vibrato at a fixed 5.5 Hz. A caller with its own vibrato rate
+    /// applies the depth again at that rate.
+    pub fn take_vibrato(&mut self) -> Option<f32> {
+        self.vibrato.take()
+    }
+
+    /// Moves `voice` to `a` and keeps the velum at least as open as [`MidiPlayer::velum`].
+    pub fn articulate(&self, voice: &mut Trombone, a: &Articulation) {
         voice.articulate(a);
         voice.set_velum(a.velum.max(self.velum));
     }
@@ -257,18 +325,22 @@ impl MidiPlayer {
         match controller.wrapping_sub(FIRST_KNOB) {
             0 => voice.set_tongue(span(&TONGUE_INDEX), diameter),
             1 => voice.set_tongue(index, span(&TONGUE_DIAMETER)),
-            2 => voice.set_tenseness(amount),
+            2 => {
+                self.tenseness = Some(amount);
+                voice.set_tenseness(amount);
+            }
             3 => voice.set_jitter(amount * MAX_JITTER),
             4 => voice.set_tract_length(span(&TRACT_LENGTH)),
             5 => voice.set_constriction(
                 SLOT_LIPS,
                 (amount < 1.0).then(|| Constriction::new(LIPS, amount * LIPS_OPEN)),
             ),
-            6 => {
-                self.velum = amount;
-                voice.set_velum(amount);
+            6 => self.set_velum(voice, amount),
+            7 => {
+                let speed = GLIDE.0 * powf(GLIDE.1 / GLIDE.0, amount);
+                self.glide = Some(speed);
+                voice.set_glide(speed);
             }
-            7 => voice.set_glide(GLIDE.0 * powf(GLIDE.1 / GLIDE.0, amount)),
             _ => {}
         }
     }
@@ -326,6 +398,20 @@ mod tests {
         assert!(voice.is_voiced());
         send(&mut voice, &mut player, &[0xB0, SUSTAIN, 0]);
         assert!(!voice.is_voiced());
+    }
+
+    #[test]
+    fn all_notes_off_stops_a_held_and_sustained_note() {
+        for controller in [ALL_SOUND_OFF, ALL_NOTES_OFF] {
+            let (mut voice, mut player) = setup();
+            send(&mut voice, &mut player, &[0xB0, SUSTAIN, 127]);
+            send(&mut voice, &mut player, &[0x90, 60, 100]);
+            send(&mut voice, &mut player, &[0xB0, controller, 0]);
+            assert!(!voice.is_voiced(), "CC {controller} stops the note");
+            send(&mut voice, &mut player, &[0x90, 62, 100]);
+            send(&mut voice, &mut player, &[0x80, 62, 0]);
+            assert!(!voice.is_voiced(), "CC {controller} releases the pedal");
+        }
     }
 
     #[test]
@@ -408,5 +494,16 @@ mod tests {
         );
         send(&mut voice, &mut player, &[0xB0, 75, 127]);
         assert_eq!(voice.constriction(SLOT_LIPS), None);
+    }
+
+    #[test]
+    fn the_player_reports_each_knob_setting_once() {
+        let (mut voice, mut player) = setup();
+        send(&mut voice, &mut player, &[0xB0, 72, 127]);
+        send(&mut voice, &mut player, &[0xB0, 77, 0]);
+        assert_eq!(player.take_tenseness(), Some(1.0));
+        assert_eq!(player.take_glide(), Some(GLIDE.0));
+        assert_eq!(player.take_tenseness(), None);
+        assert_eq!(player.take_glide(), None);
     }
 }

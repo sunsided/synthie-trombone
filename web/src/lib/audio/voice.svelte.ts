@@ -49,11 +49,10 @@ export class Voice {
 	tongue = $state({ index: 12.9, diameter: 2.43 });
 
 	symbols = $state<string[]>([]);
-	durations = $state<number[]>([]);
 	speaking = $state(-1);
 
-	/** Cell indices: nose start, blade start, tip start, lip start. */
-	landmarks = { noseStart: 17, bladeStart: 10, tipStart: 32, lipStart: 39 };
+	/** Cell indices: nose start, lip start. */
+	landmarks = { noseStart: 17, lipStart: 39 };
 	cells = 44;
 	noseCells = 28;
 	frame: TractFrame | null = null;
@@ -66,8 +65,9 @@ export class Voice {
 		if (this.awake || this.starting) return;
 		this.starting = true;
 		this.error = null;
+		let ctx: AudioContext | undefined;
 		try {
-			const ctx = new AudioContext({ latencyHint: 'interactive' });
+			ctx = new AudioContext({ latencyHint: 'interactive' });
 			const [module] = await Promise.all([
 				WebAssembly.compileStreaming(fetch(wasmUrl)),
 				ctx.audioWorklet.addModule(workletUrl)
@@ -102,6 +102,8 @@ export class Voice {
 			this.awake = true;
 			void this.#connectMidi();
 		} catch (e) {
+			// Free the context and its node, so a retry does not leak another.
+			void ctx?.close();
 			this.error = `Audio could not start: ${(e as Error)?.message ?? e}`;
 		} finally {
 			this.starting = false;
@@ -140,8 +142,8 @@ export class Voice {
 	#receive(msg: FromWorklet) {
 		switch (msg.type) {
 			case 'ready': {
-				const [noseStart, bladeStart, tipStart, lipStart] = msg.landmarks;
-				this.landmarks = { noseStart, bladeStart, tipStart, lipStart };
+				const [noseStart, , , lipStart] = msg.landmarks;
+				this.landmarks = { noseStart, lipStart };
 				this.cells = msg.cells;
 				this.noseCells = msg.noseCells;
 				this.presets = msg.presets;
@@ -167,7 +169,6 @@ export class Voice {
 				break;
 			case 'utterance':
 				this.symbols = msg.symbols;
-				this.durations = msg.durations;
 				break;
 			case 'error':
 				this.error = msg.message;

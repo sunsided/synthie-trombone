@@ -18,8 +18,7 @@ impl Engine {
     pub fn set_preset(&mut self, name: &str) -> Option<f32> {
         let preset = Preset::from_name(name)?;
         self.settings = preset.settings();
-        self.tenseness = self.settings.tenseness;
-        self.settings.apply(&mut self.voice);
+        self.performer.set_voice(&self.settings);
         Some(69.0 + 12.0 * (self.settings.pitch / 440.0).log2())
     }
 
@@ -44,31 +43,12 @@ impl Engine {
     #[wasm_bindgen(js_name = setTractLength)]
     pub fn set_tract_length(&mut self, length: f32) {
         self.settings.tract_length = length;
-        self.voice.set_tract_length(length);
-    }
-
-    /// Random pitch jitter.
-    #[wasm_bindgen(js_name = setJitter)]
-    pub fn set_jitter(&mut self, amount: f32) {
-        self.settings.jitter = amount;
-        self.voice.set_jitter(amount);
-    }
-
-    /// Nasality while speaking.
-    #[wasm_bindgen(js_name = setNasality)]
-    pub fn set_nasality(&mut self, amount: f32) {
-        self.settings.nasality = amount;
+        self.performer.voice_mut().set_tract_length(length);
     }
 
     /// Speaking rate.
     #[wasm_bindgen(js_name = setRate)]
     pub fn set_rate(&mut self, rate: f32) {
         self.settings.rate = rate;
-    }
-
-    /// Intonation range.
-    #[wasm_bindgen(js_name = setExpressiveness)]
-    pub fn set_expressiveness(&mut self, amount: f32) {
-        self.settings.expressiveness = amount;
     }
 }

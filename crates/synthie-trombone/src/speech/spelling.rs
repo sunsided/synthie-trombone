@@ -33,7 +33,7 @@ pub(super) fn letter_to_sound(word: &str) -> Vec<Phoneme> {
     while i < word.len() {
         let (ph, len) = word.rule(i, !vowel_seen);
         push_phonemes(ph, &mut out);
-        if ph.iter().any(|&p| is_vowel(p) || p == Phoneme::Er) {
+        if ph.iter().any(|&p| is_vowel(p)) {
             vowel_seen = true;
         }
 

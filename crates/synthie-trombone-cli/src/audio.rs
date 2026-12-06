@@ -1,13 +1,12 @@
-//! Audio thread: one [`Trombone`], a [`Speaker`] for typed text, and
-//! synthie's reverb. Talks to the UI over bounded channels; the callback
-//! never allocates or blocks.
+//! Audio thread: one [`Performer`] plays a [`Trombone`] with speech, MIDI
+//! and reverb. Talks to the UI over bounded channels; the callback never
+//! allocates or blocks.
 
 use anyhow::{Context, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use crossbeam_channel::{Receiver, Sender, bounded};
-use synthie::audio::fx::Reverb;
 use synthie::midi::MidiMessage;
-use synthie_trombone::midi::MidiPlayer;
+use synthie_trombone::performer::Performer;
 use synthie_trombone::speech::{Speaker, Utterance};
 use synthie_trombone::{Constriction, MAX_CONSTRICTIONS, N, NOSE_LEN, Trombone, VoiceSettings};
 
@@ -31,7 +30,7 @@ pub enum Cmd {
     Velum(f32),
     /// Sets the glottal tenseness, from 0 to 1. Speech holds it until it ends.
     Tenseness(f32),
-    /// Sets the vibrato depth (relative pitch) at a fixed 5.5 Hz rate.
+    /// Sets the vibrato depth (relative pitch) at the rate of the voice preset, or 5.5 Hz.
     Vibrato(f32),
     /// Turns the large, slow pitch wobble on or off.
     Wobble(bool),
@@ -155,34 +154,10 @@ impl Scope {
     }
 }
 
-/// Instrument settings to restore after speaking.
-struct Instrument {
-    /// Glottal tenseness, from 0 to 1.
-    tenseness: f32,
-    /// Velum target, from 0 (closed) to 1 (open).
-    velum: f32,
-    /// Large, slow pitch wobble on or off.
-    wobble: bool,
-    /// Speech turns the drone off while it talks; restored afterwards.
-    drone: bool,
-}
-
 /// State of the audio callback. The cpal stream owns it and calls [`Engine::render`].
 struct Engine {
-    /// The synthesized vocal tract.
-    voice: Trombone,
-    /// Plays typed text on `voice`.
-    speaker: Speaker,
-    /// Maps MIDI controller messages to `voice`.
-    midi: MidiPlayer,
-    /// Reverb on the dry voice output.
-    reverb: Reverb,
-    /// Reverb wet mix, from 0 (dry) to 1 (wet).
-    reverb_mix: f32,
-    /// Instrument settings to restore after speech.
-    instrument: Instrument,
-    /// The speaker was active at the last sample. A change to `false` restores `instrument`.
-    was_speaking: bool,
+    /// The voice with speech, MIDI and reverb.
+    performer: Performer,
     /// Recent output samples for the oscilloscope.
     scope: Scope,
     /// Samples between two snapshots, about the sample rate / 60.
@@ -205,8 +180,6 @@ impl Engine {
         snap_tx: Sender<Snapshot>,
         trash_tx: Sender<Utterance>,
     ) -> Self {
-        let mut reverb = Reverb::new();
-        reverb.set_params(0.55, 0.45);
         let mut voice = Trombone::new(sample_rate);
         voice.set_frequency(110.0);
         voice.set_tenseness(0.6);
@@ -219,18 +192,7 @@ impl Engine {
         let snapshot_every = (sample_rate / 60.0) as usize;
 
         Self {
-            voice,
-            speaker: Speaker::new(),
-            midi: MidiPlayer::new(),
-            reverb,
-            reverb_mix: 0.18,
-            instrument: Instrument {
-                tenseness: 0.6,
-                velum: 0.0,
-                wobble: false,
-                drone: false,
-            },
-            was_speaking: false,
+            performer: Performer::new(voice),
             scope: Scope::default(),
             snapshot_every,
             since_snapshot: 0,
@@ -240,89 +202,48 @@ impl Engine {
         }
     }
 
-    /// Applies one UI command to the voice. Runs on the audio thread and does not block.
+    /// Applies one UI command to the performer. Runs on the audio thread and does not block.
     fn apply(&mut self, cmd: Cmd) {
-        let v = &mut self.voice;
+        let p = &mut self.performer;
         match cmd {
             Cmd::NoteOn(note) => {
-                self.stop_speaking();
-                let v = &mut self.voice;
-                v.set_note(note);
-                v.note_on();
+                let old = p.note_on(note);
+                self.trash(old);
             }
-            Cmd::NoteOff => v.note_off(),
-            Cmd::Note(note) => v.set_note(note),
-            Cmd::Tongue(i, d) => v.set_tongue(i, d),
-            Cmd::Constriction(slot, c) => v.set_constriction(slot, c),
-            Cmd::Velum(x) => {
-                self.instrument.velum = x;
-                v.set_velum(x);
-            }
-            Cmd::Tenseness(t) => {
-                self.instrument.tenseness = t;
-                if !self.speaker.is_speaking() {
-                    v.set_tenseness(t);
-                }
-            }
-            Cmd::Vibrato(a) => v.set_vibrato(a, 5.5),
-            Cmd::Wobble(w) => {
-                self.instrument.wobble = w;
-                v.set_wobble(w);
-            }
-            Cmd::Drone(on) => {
-                self.instrument.drone = on;
-                if !self.speaker.is_speaking() {
-                    v.set_always_voice(on);
-                }
-            }
-            Cmd::Reverb(mix) => self.reverb_mix = mix,
-            Cmd::Voice(settings) => {
-                settings.apply(v);
-                self.instrument.tenseness = settings.tenseness;
-            }
+            Cmd::NoteOff => p.voice_mut().note_off(),
+            Cmd::Note(note) => p.voice_mut().set_note(note),
+            Cmd::Tongue(i, d) => p.voice_mut().set_tongue(i, d),
+            Cmd::Constriction(slot, c) => p.voice_mut().set_constriction(slot, c),
+            Cmd::Velum(x) => p.set_velum(x),
+            Cmd::Tenseness(t) => p.set_tenseness(t),
+            Cmd::Vibrato(a) => p.set_vibrato(a),
+            Cmd::Wobble(w) => p.set_wobble(w),
+            Cmd::Drone(on) => p.set_drone(on),
+            Cmd::Reverb(mix) => p.set_reverb(mix),
+            Cmd::Voice(settings) => p.set_voice(&settings),
             Cmd::Speak(u) => {
-                Speaker::prepare(&mut self.voice);
-                let old = self.speaker.speak(u);
-                self.was_speaking = true;
-                // Hand the old track back so it is freed off this thread.
-                let _ = self.trash_tx.try_send(old);
+                let old = p.speak(u);
+                self.trash(Some(old));
             }
-            Cmd::StopSpeaking => self.stop_speaking(),
+            Cmd::StopSpeaking => {
+                let old = p.stop_speaking();
+                self.trash(old);
+            }
             Cmd::Midi(bytes) => {
-                let Some(message) = MidiMessage::parse(&bytes) else {
-                    return;
-                };
-                // Releases too: a key or pad coming up reshapes or silences the voice,
-                // which would fight the speaker for it.
-                if matches!(
-                    message,
-                    MidiMessage::NoteOn { .. } | MidiMessage::NoteOff { .. }
-                ) {
-                    self.stop_speaking();
-                }
-                self.midi.play(&mut self.voice, message);
+                let old = MidiMessage::parse(&bytes).and_then(|message| p.midi(message));
+                self.trash(old);
             }
         }
     }
 
-    /// Stops speech if it is active and sends the old utterance to the UI thread.
-    fn stop_speaking(&mut self) {
-        if self.speaker.is_speaking() {
-            let old = self.speaker.stop(&mut self.voice);
+    /// Sends an old utterance to the UI thread, which frees it.
+    ///
+    /// A full channel drops the utterance here. That frees it on the audio
+    /// thread, which only occurs when the UI stops to read the channel.
+    fn trash(&self, old: Option<Utterance>) {
+        if let Some(old) = old {
             let _ = self.trash_tx.try_send(old);
         }
-    }
-
-    /// Resets the voice to the instrument settings after speech ends.
-    fn restore_instrument(&mut self) {
-        let v = &mut self.voice;
-        v.reset_voicing_rates();
-        v.set_articulation_speed(1.0);
-        v.set_glide(0.1);
-        v.set_wobble(self.instrument.wobble);
-        v.set_tenseness(self.instrument.tenseness);
-        v.set_velum(self.instrument.velum);
-        v.set_always_voice(self.instrument.drone);
     }
 
     /// Fills one interleaved output buffer. The cpal callback calls this.
@@ -333,20 +254,17 @@ impl Engine {
         while let Ok(cmd) = self.cmd_rx.try_recv() {
             self.apply(cmd);
         }
+
         for frame in data.chunks_mut(channels) {
-            let dry = self.speaker.process(&mut self.voice);
-            if self.was_speaking && !self.speaker.is_speaking() {
-                self.was_speaking = false;
-                self.restore_instrument();
-            }
-            let s = (self.reverb.process(dry, self.reverb_mix) * 0.9).clamp(-1.0, 1.0);
+            let s = self.performer.process();
             frame.fill(s);
             self.scope.push(s);
 
             self.since_snapshot += 1;
             if self.since_snapshot >= self.snapshot_every {
                 self.since_snapshot = 0;
-                let snap = Snapshot::capture(&self.voice, &self.speaker, &self.scope);
+                let p = &self.performer;
+                let snap = Snapshot::capture(p.voice(), p.speaker(), &self.scope);
                 let _ = self.snap_tx.try_send(snap);
             }
         }

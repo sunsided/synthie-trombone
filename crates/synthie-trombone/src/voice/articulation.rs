@@ -51,15 +51,22 @@ impl Trombone {
         }
     }
 
-    /// Move to an articulation. Uses [`SLOT_MAIN`] and [`SLOT_LIPS`]; leaves
-    /// voicing and pitch alone (see [`Articulation::voiced`]).
+    /// Move to an articulation. Uses [`SLOT_MAIN`] and [`SLOT_LIPS`].
+    ///
+    /// This sets the tongue, the constrictions and the velum only. It
+    /// ignores [`Articulation::voiced`] and [`Articulation::tenseness`], and
+    /// it does not change the pitch. To use them, call
+    /// [`set_voiced`](Self::set_voiced) and
+    /// [`set_tenseness`](Self::set_tenseness). The speech player does this.
+    /// Values that are not finite have no effect, as in the setters.
     pub fn articulate(&mut self, a: &Articulation) {
         if let Some((index, diameter)) = a.tongue {
             self.set_tongue(index, diameter);
         }
-        self.tract.set_constriction(SLOT_MAIN, a.constriction);
-        self.tract.set_constriction(SLOT_LIPS, a.lips);
-        self.tract.set_velum(a.velum);
+
+        self.set_constriction(SLOT_MAIN, a.constriction);
+        self.set_constriction(SLOT_LIPS, a.lips);
+        self.set_velum(a.velum);
     }
 
     /// Move to a phoneme's articulation (see [`articulate`](Self::articulate)).

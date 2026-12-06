@@ -13,10 +13,11 @@ mod audio;
 mod inspection;
 mod pitch;
 
-use crate::INTERNAL_RATE;
 use crate::glottis::Glottis;
+use crate::math::exp;
 use crate::noise::{BandPass, Rng, Simplex};
 use crate::tract::Tract;
+use crate::{INTERNAL_RATE, MIN_SAMPLE_RATE};
 use core::f32::consts::PI;
 
 /// Internal samples per parameter block.
@@ -47,12 +48,16 @@ pub struct Trombone {
     simplex: Simplex,
     /// White noise source for aspiration and frication.
     rng: Rng,
+    /// State of [`Self::rng`] when the voice was made.
+    ///
+    /// [`Trombone::reset`] starts the noise again from this state.
+    rng_start: Rng,
     /// Band-pass filter that shapes white noise into frication noise.
     frication: BandPass,
     /// Position in the current parameter block, from 0 to `BLOCK - 1`.
     block_pos: u16,
 
-    /// Output sample rate in Hz. Always positive and finite.
+    /// Output sample rate in Hz. Finite and at least [`MIN_SAMPLE_RATE`].
     sample_rate: f32,
     /// Model sample rate in Hz: [`INTERNAL_RATE`] divided by the tract length.
     internal_rate: f32,
@@ -74,7 +79,7 @@ pub struct Trombone {
     dc_x: f32,
     /// Last output of the DC blocker.
     dc_y: f32,
-    /// Pole of the DC blocker. The cutoff is about 10 Hz.
+    /// Pole of the DC blocker, from 0 to 1. The cutoff is about 10 Hz.
     dc_r: f32,
     /// Output gain. Never negative.
     gain: f32,
@@ -85,7 +90,8 @@ impl Trombone {
     ///
     /// # Panics
     ///
-    /// Panics if `sample_rate` is not positive and finite.
+    /// Panics if `sample_rate` is not finite or is less than
+    /// [`MIN_SAMPLE_RATE`].
     #[must_use]
     pub fn new(sample_rate: f32) -> Self {
         Self::with_seed(sample_rate, 0x5EED_7B0E)
@@ -95,12 +101,13 @@ impl Trombone {
     ///
     /// # Panics
     ///
-    /// Panics if `sample_rate` is not positive and finite.
+    /// Panics if `sample_rate` is not finite or is less than
+    /// [`MIN_SAMPLE_RATE`].
     #[must_use]
     pub fn with_seed(sample_rate: f32, seed: u32) -> Self {
         assert!(
-            sample_rate.is_finite() && sample_rate > 0.0,
-            "sample_rate must be positive"
+            sample_rate.is_finite() && sample_rate >= MIN_SAMPLE_RATE,
+            "sample_rate must be finite and at least MIN_SAMPLE_RATE"
         );
         let mut rng = Rng::new(seed);
         let simplex = Simplex::new(&mut rng);
@@ -108,6 +115,7 @@ impl Trombone {
             glottis: Glottis::new(),
             tract: Tract::new(),
             simplex,
+            rng_start: rng.clone(),
             rng,
             frication: BandPass::new(1000.0, 0.5, INTERNAL_RATE),
             block_pos: 0,
@@ -120,7 +128,8 @@ impl Trombone {
             cur: 0.0,
             dc_x: 0.0,
             dc_y: 0.0,
-            dc_r: 1.0 - 2.0 * PI * 10.0 / sample_rate,
+            // exp() keeps the pole in 0..1 at every rate. 1 - x is unstable below 31.4 Hz.
+            dc_r: exp(-2.0 * PI * 10.0 / sample_rate),
             gain: 1.0,
         }
     }
@@ -131,10 +140,15 @@ impl Trombone {
         self.sample_rate
     }
 
-    /// Silence all sound immediately; articulation and settings are kept.
+    /// Silence all sound now and restart the noise from the seed.
+    ///
+    /// Articulation and settings stay. A held note or fricative thus starts
+    /// again from silence, and equal input after a reset gives equal audio.
     pub fn reset(&mut self) {
         self.glottis.reset();
         self.tract.reset_waves();
+        self.tract.silence_turbulence();
+        self.rng = self.rng_start.clone();
         self.frication.reset();
         self.block_pos = 0;
         self.frac = 1.0;
@@ -143,15 +157,25 @@ impl Trombone {
         self.dc_x = 0.0;
         self.dc_y = 0.0;
     }
+
+    /// Like [`reset`](Self::reset), and also move the tract to its rest
+    /// shape at once: default tongue, no constrictions, velum closed.
+    ///
+    /// After this call, the voice sounds like a new voice with the same
+    /// settings. Baked sentences use it, so that equal text gives equal audio.
+    #[cfg(feature = "alloc")]
+    pub(crate) fn reset_to_rest(&mut self) {
+        self.reset();
+        self.tract.reset_to_rest();
+    }
 }
 
 #[cfg(test)]
 mod tests {
     extern crate std;
-    use crate::lpc;
 
     use super::*;
-    use crate::phoneme::Phoneme;
+    use crate::phoneme::{Articulation, Phoneme};
     use crate::tract::Constriction;
     use std::vec;
     use std::vec::Vec;
@@ -260,47 +284,6 @@ mod tests {
         assert!(render(&mut t, 0.3).iter().all(|s| s.is_finite()));
     }
 
-    /// F1 and F2 of a sustained phoneme, by LPC.
-    fn formants(p: Phoneme, tract_length: f32) -> (f32, f32) {
-        let sr = 16_000.0;
-        let mut t = Trombone::new(sr);
-        t.set_tract_length(tract_length);
-        t.set_frequency(100.0);
-        t.set_vibrato(0.0, 0.0);
-        t.articulate_phoneme(p);
-        t.note_on();
-        render(&mut t, 0.6);
-        let f = lpc::formants(&render(&mut t, 0.4), sr, 5000.0);
-        (f[0], f[1])
-    }
-
-    /// F1 and F2 of a sustained vowel with the native tract length.
-    fn vowel(p: Phoneme) -> (f32, f32) {
-        formants(p, 1.0)
-    }
-
-    #[test]
-    fn oh_is_a_proper_o() {
-        // Hillenbrand et al. (1995), men: /o/ at 497/910 Hz.
-        let (f1, f2) = formants(Phoneme::Ow, 1.0);
-        assert!((440.0..560.0).contains(&f1), "F1 {f1}");
-        assert!((820.0..1000.0).contains(&f2), "F2 {f2}");
-        // Closer and more rounded than "aw".
-        let (a1, _) = formants(Phoneme::Ao, 1.0);
-        assert!(f1 < a1 - 40.0, "oh {f1} vs aw {a1}");
-    }
-
-    #[test]
-    fn shorter_tract_raises_formants() {
-        let (m1, m2) = formants(Phoneme::Aa, 1.0);
-        let (c1, c2) = formants(Phoneme::Aa, 0.7);
-        // Formants scale with 1 / length: about +43 % for 0.7.
-        assert!(
-            c1 > m1 * 1.3 && c2 > m2 * 1.3,
-            "native {m1}/{m2}, short {c1}/{c2}"
-        );
-    }
-
     #[test]
     fn tract_length_one_is_the_default() {
         let mut a = Trombone::with_seed(44_100.0, 3);
@@ -313,14 +296,129 @@ mod tests {
     }
 
     #[test]
-    fn vowels_have_the_right_formant_layout() {
-        let (i1, i2) = vowel(Phoneme::Iy);
-        let (a1, a2) = vowel(Phoneme::Aa);
-        let (u1, u2) = vowel(Phoneme::Uw);
-        std::println!("IY {i1}/{i2}  AA {a1}/{a2}  UW {u1}/{u2}");
-        // The vowel triangle: /a/ is open (high F1), /i/ front (high F2),
-        // /u/ close and back (low F1, low F2).
-        assert!(a1 > i1 && a1 > u1, "F1: AA {a1} IY {i1} UW {u1}");
-        assert!(i2 > a2 && i2 > u2, "F2: IY {i2} AA {a2} UW {u2}");
+    #[should_panic(expected = "MIN_SAMPLE_RATE")]
+    fn rejects_a_sample_rate_below_the_minimum() {
+        let _ = Trombone::new(20.0);
+    }
+
+    #[test]
+    fn lowest_sample_rate_is_stable() {
+        let mut t = Trombone::new(MIN_SAMPLE_RATE);
+        t.note_on();
+        let out = render(&mut t, 3.0);
+        assert!(out.iter().all(|s| s.is_finite() && s.abs() < 1.5));
+    }
+
+    #[test]
+    fn articulate_ignores_a_nan_velum() {
+        let mut t = Trombone::new(48_000.0);
+        t.articulate(&Articulation {
+            velum: f32::NAN,
+            ..Phoneme::Aa.articulation()
+        });
+        t.note_on();
+        assert!(render(&mut t, 2.0).iter().all(|s| s.is_finite()));
+        assert!(
+            t.nose_diameters().iter().all(|d| *d >= 0.0),
+            "{:?}",
+            t.nose_diameters()
+        );
+    }
+
+    #[test]
+    fn reset_silences_a_held_fricative() {
+        let mut t = Trombone::new(48_000.0);
+        t.articulate_phoneme(Phoneme::S);
+        let before = rms(&render(&mut t, 0.5)[12_000..]);
+        t.reset();
+        let after = rms(&render(&mut t, 0.005));
+        assert!(after < 0.2 * before, "before {before}, after {after}");
+    }
+
+    #[test]
+    fn reset_repeats_the_noise() {
+        let mut t = Trombone::new(48_000.0);
+        t.articulate_phoneme(Phoneme::S);
+        t.note_on();
+        render(&mut t, 0.3);
+        t.reset();
+        let a = render(&mut t, 0.2);
+        t.reset();
+        let b = render(&mut t, 0.2);
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn zero_glide_still_moves_the_pitch() {
+        let mut t = Trombone::new(48_000.0);
+        t.set_vibrato(0.0, 0.0);
+        t.set_jitter(0.0);
+        t.set_frequency(100.0);
+        t.note_on();
+        render(&mut t, 0.3);
+        t.set_glide(0.0);
+        t.set_frequency(200.0);
+        render(&mut t, 0.5);
+        assert!(t.frequency() > 101.0, "{}", t.frequency());
+    }
+
+    /// Formant tests. The LPC helper needs `std`.
+    #[cfg(feature = "std")]
+    mod formant_layout {
+        use super::*;
+        use crate::lpc;
+
+        /// F1 and F2 of a sustained phoneme, by LPC.
+        fn formants(p: Phoneme, tract_length: f32) -> (f32, f32) {
+            let sr = 16_000.0;
+            let mut t = Trombone::new(sr);
+            t.set_tract_length(tract_length);
+            t.set_frequency(100.0);
+            t.set_vibrato(0.0, 0.0);
+            t.articulate_phoneme(p);
+            t.note_on();
+            render(&mut t, 0.6);
+            let f = lpc::formants(&render(&mut t, 0.4), sr, 5000.0);
+            (f[0], f[1])
+        }
+
+        /// F1 and F2 of a sustained vowel with the native tract length.
+        fn vowel(p: Phoneme) -> (f32, f32) {
+            formants(p, 1.0)
+        }
+
+        #[test]
+        fn oh_is_a_proper_o() {
+            // Hillenbrand et al. (1995), men: /o/ at 497/910 Hz.
+            let (f1, f2) = formants(Phoneme::Ow, 1.0);
+            assert!((440.0..560.0).contains(&f1), "F1 {f1}");
+            assert!((820.0..1000.0).contains(&f2), "F2 {f2}");
+            // Closer and more rounded than "aw".
+            let (a1, _) = formants(Phoneme::Ao, 1.0);
+            assert!(f1 < a1 - 40.0, "oh {f1} vs aw {a1}");
+        }
+
+        #[test]
+        fn shorter_tract_raises_formants() {
+            let (m1, m2) = formants(Phoneme::Aa, 1.0);
+            let (c1, c2) = formants(Phoneme::Aa, 0.7);
+            // Formants scale with 1 / length: about +43 % for 0.7.
+            assert!(
+                c1 > m1 * 1.3 && c2 > m2 * 1.3,
+                "native {m1}/{m2}, short {c1}/{c2}"
+            );
+        }
+
+        #[test]
+        fn vowels_have_the_right_formant_layout() {
+            let (i1, i2) = vowel(Phoneme::Iy);
+            let (a1, a2) = vowel(Phoneme::Aa);
+            let (u1, u2) = vowel(Phoneme::Uw);
+            std::println!("IY {i1}/{i2}  AA {a1}/{a2}  UW {u1}/{u2}");
+            // The vowel triangle: /a/ is open (high F1), /i/ front (high F2),
+            // /u/ close and back (low F1, low F2).
+            assert!(a1 > i1 && a1 > u1, "F1: AA {a1} IY {i1} UW {u1}");
+            assert!(i2 > a2 && i2 > u2, "F2: IY {i2} AA {a2} UW {u2}");
+        }
     }
 }

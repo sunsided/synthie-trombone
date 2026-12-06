@@ -52,6 +52,16 @@ pub(super) fn number_words(digits: &str) -> String {
     out
 }
 
+/// Spells out the ASCII digit string `digits` one word per digit.
+///
+/// `"14"` gives `"one four "`. The result can end with a space.
+pub(super) fn digit_words(digits: &str) -> String {
+    let mut out = String::new();
+    spell_digits(digits, &mut out);
+
+    out
+}
+
 /// Appends the words for `n` to `out`. `n` is less than 10^9.
 fn spell_value(n: usize, out: &mut String) {
     let (m, rest) = (n / 1_000_000, n % 1_000_000);

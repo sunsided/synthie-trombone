@@ -6,6 +6,11 @@ use crate::glottis::{DEFAULT_ATTACK, DEFAULT_RELEASE};
 use crate::math::midi_to_hz;
 use crate::noise::BandPass;
 
+/// Slowest glide speed that [`Trombone::set_glide`] accepts.
+///
+/// At this speed, a pitch change of one octave takes about 7 seconds.
+const MIN_GLIDE: f32 = 1e-3;
+
 impl Trombone {
     /// Start phonating (the original's "touching the voicebox").
     pub fn note_on(&mut self) {
@@ -91,9 +96,12 @@ impl Trombone {
 
     /// Glide speed: relative pitch change per 10.7 ms block (default `0.1`).
     /// Larger is faster; `f32::INFINITY` jumps.
+    ///
+    /// Values less than [`MIN_GLIDE`] become [`MIN_GLIDE`]. A speed of 0
+    /// would freeze the pitch while the voice sounds. NaN has no effect.
     pub fn set_glide(&mut self, speed: f32) {
         if !speed.is_nan() {
-            self.glottis.glide = speed.max(0.0);
+            self.glottis.glide = speed.max(MIN_GLIDE);
         }
     }
 

@@ -9,6 +9,7 @@
 //! With the `midi` feature, `MidiPlayer` plays a [`Trombone`](crate::Trombone)
 //! live from a MIDI controller.
 
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
@@ -241,8 +242,10 @@ pub fn parse(data: &[u8]) -> Result<MidiFile, MidiError> {
 
     while !r.done() {
         // Some writers pad files with zero bytes; any other leftover that is
-        // too short for a chunk header means the file was cut off.
-        if r.rest().iter().all(|&b| b == 0) {
+        // too short for a chunk header means the file was cut off. Longer
+        // zero runs read as empty chunks, so this check stays O(1).
+        let rest = r.rest();
+        if rest.len() < 8 && rest.iter().all(|&b| b == 0) {
             break;
         }
 
@@ -516,8 +519,8 @@ fn build_track(raw: RawTrack, map: &TempoMap) -> Track {
         name: raw.name,
         ..Track::default()
     };
-    // Open notes per (channel, key): start tick and velocity.
-    let mut open: Vec<(u8, u8, u64, u8)> = Vec::new();
+    // Open notes per (channel, key), oldest first: start tick and velocity.
+    let mut open: BTreeMap<(u8, u8), VecDeque<(u64, u8)>> = BTreeMap::new();
     for e in raw.events {
         match e {
             Raw::NoteOn {
@@ -526,11 +529,14 @@ fn build_track(raw: RawTrack, map: &TempoMap) -> Track {
                 velocity,
                 channel,
             } => {
-                open.push((channel, key, tick, velocity));
+                open.entry((channel, key))
+                    .or_default()
+                    .push_back((tick, velocity));
             }
             Raw::NoteOff { tick, key, channel } => {
-                if let Some(i) = open.iter().position(|o| o.0 == channel && o.1 == key) {
-                    let (channel, key, start, velocity) = open.remove(i);
+                if let Some((start, velocity)) =
+                    open.get_mut(&(channel, key)).and_then(VecDeque::pop_front)
+                {
                     let s = map.seconds(start);
                     track.notes.push(Note {
                         start: s,
@@ -561,6 +567,9 @@ fn build_track(raw: RawTrack, map: &TempoMap) -> Track {
 /// Write a single-track MIDI file (format 0, 120 bpm) with `notes` given
 /// as `(start seconds, duration seconds, key, lyric)`. Lyrics become lyric
 /// meta events on their notes.
+///
+/// Times after about 77 hours (2^28 ticks) are clamped, so that [`parse`]
+/// can read every delta time back.
 #[must_use]
 #[expect(
     clippy::cast_possible_truncation,
@@ -570,7 +579,8 @@ pub fn write(notes: &[(f64, f64, u8, Option<&str>)]) -> Vec<u8> {
     // (tick, order, bytes): note-offs before note-ons at the same tick.
     let mut events: Vec<(u32, u8, Vec<u8>)> = Vec::new();
     for &(start, duration, key, lyric) in notes {
-        let on = seconds_to_tick(start);
+        // Keep one tick after the note-on for its note-off.
+        let on = seconds_to_tick(start).min(MAX_TICK - 1);
         let off = seconds_to_tick(start + duration).max(on + 1);
         if let Some(text) = lyric {
             let mut e = alloc::vec![0xff, 0x05];
@@ -609,10 +619,18 @@ pub fn write(notes: &[(f64, f64, u8, Option<&str>)]) -> Vec<u8> {
     out
 }
 
+/// The largest tick that [`write()`] uses.
+///
+/// A variable-length quantity of at most 4 bytes, which is what [`parse`]
+/// reads, holds 28 bits. No delta time can be larger than the largest
+/// absolute tick, so every delta time fits.
+const MAX_TICK: u32 = 0x0FFF_FFFF;
+
 /// Converts seconds to ticks of the file that [`write()`] makes.
 ///
 /// The file has 480 ticks per quarter at 120 bpm, which is 960 ticks per
-/// second. Negative times become tick 0.
+/// second. Negative times become tick 0. Times after [`MAX_TICK`] (about
+/// 77 hours) become [`MAX_TICK`].
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
@@ -622,7 +640,7 @@ fn seconds_to_tick(s: f64) -> u32 {
     // 480 ticks per quarter at 120 bpm: 960 ticks per second.
     const TICKS_PER_SECOND: f64 = 960.0;
     // Round half up by hand: `f64::round` is not in `core`.
-    (s.max(0.0) * TICKS_PER_SECOND + 0.5) as u32
+    ((s.max(0.0) * TICKS_PER_SECOND + 0.5) as u32).min(MAX_TICK)
 }
 
 /// Appends `v` to `out` as a MIDI variable-length quantity.
@@ -767,6 +785,49 @@ pub(crate) mod tests {
         assert!((t.notes[2].start - 2.0).abs() < 0.002);
         assert_eq!(t.lyrics.len(), 2);
         assert_eq!(t.lyrics[1].text, "la ");
+    }
+
+    #[test]
+    fn written_files_with_late_notes_read_back() {
+        for start in [300_000.0, 4.5e6, 1e30, f64::INFINITY] {
+            let bytes = write(&[(0.0, 1.0, 60, None), (start, 1.0, 62, Some("la"))]);
+            let t = &parse(&bytes).unwrap().tracks[0];
+            assert_eq!(t.notes.len(), 2, "{start}");
+            assert!(t.notes[1].duration > 0.0, "{start}");
+            assert_eq!(t.lyrics.len(), 1, "{start}");
+        }
+    }
+
+    #[test]
+    fn note_offs_close_the_oldest_open_note() {
+        // Two overlapping notes on the same key and a third on another key.
+        let f = parse(&smf(&[vec![
+            (0, vec![0x90, 60, 10]),
+            (0, vec![0x90, 62, 30]),
+            (480, vec![0x90, 60, 20]),
+            (480, vec![0x80, 60, 0]),
+            (480, vec![0x80, 60, 0]),
+            (0, vec![0x80, 62, 0]),
+        ]]))
+        .unwrap();
+        let notes: Vec<_> = f.tracks[0]
+            .notes
+            .iter()
+            .map(|n| (n.key, n.velocity, n.start, n.duration))
+            .collect();
+        assert_eq!(
+            notes,
+            vec![(62, 30, 0.0, 1.5), (60, 10, 0.0, 1.0), (60, 20, 0.5, 1.0)]
+        );
+    }
+
+    #[test]
+    fn many_empty_chunks_parse_in_linear_time() {
+        let mut f = smf(&[vec![(0, vec![0x90, 60, 100]), (480, vec![0x80, 60, 0])]]);
+        f.resize(f.len() + 100_000 * 8, 0);
+        assert!(parse(&f).is_ok());
+        f.push(1);
+        assert_eq!(parse(&f), Err(MidiError::Truncated));
     }
 
     #[test]

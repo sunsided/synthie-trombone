@@ -84,6 +84,9 @@ jobs:
         run: cargo clippy -p synthie-trombone --no-default-features --features libm --locked -- -D warnings
       - name: Clippy, no_std with alloc (libm + speech)
         run: cargo clippy -p synthie-trombone --no-default-features --features libm,alloc,serde --locked -- -D warnings
+      # The unit tests on libm instead of std. `midi` needs a newer Rust than the MSRV.
+      - name: Unit tests, no_std with alloc (libm + midi)
+        run: cargo test -p synthie-trombone --no-default-features --features libm,alloc,midi --lib --locked
       - name: Clippy, wasm32 (game-toolkit's web target, the web app's engine)
         run: cargo clippy -p synthie-trombone -p synthie-trombone-wasm --target wasm32-unknown-unknown --all-features --locked -- -D warnings
 

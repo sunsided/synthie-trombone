@@ -11,7 +11,7 @@
 use crate::midi::Track;
 use crate::phoneme::{Articulation, Manner, Phoneme};
 use crate::preset::VoiceSettings;
-use crate::speech::{Segment, Token, Utterance, phonemize};
+use crate::speech::{Segment, Token, Utterance, is_vowel, phonemize};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -100,32 +100,43 @@ pub fn melody_with(track: &Track, options: &MelodyOptions) -> Vec<SungNote> {
         });
     }
 
-    // Attach each lyric to the note it belongs to: the one starting closest
-    // to it (within 60 ms), else the note sounding at that time.
     for lyric in track.sung_text() {
-        let nearest = notes
-            .iter()
-            .enumerate()
-            .min_by(|a, b| {
-                (a.1.start - lyric.time)
-                    .abs()
-                    .total_cmp(&(b.1.start - lyric.time).abs())
-            })
-            .map(|(i, _)| i);
-        let Some(mut i) = nearest else { break };
-        if (notes[i].start - lyric.time).abs() > 0.06 {
-            match notes
-                .iter()
-                .rposition(|n| n.start <= lyric.time && lyric.time < n.start + n.duration)
-            {
-                Some(j) => i = j,
-                None => continue,
-            }
+        if let Some(i) = lyric_note(&notes, lyric.time) {
+            let s = notes[i].syllable.get_or_insert_with(String::new);
+            s.push_str(&lyric.text);
         }
-        let s = notes[i].syllable.get_or_insert_with(String::new);
-        s.push_str(&lyric.text);
     }
+
     notes
+}
+
+/// Returns the index of the note that a lyric at `time` seconds belongs to.
+///
+/// That is the note that starts closest to `time`, if it starts within
+/// 60 ms of it. Of two notes at the same distance, the earlier one wins.
+/// Otherwise it is the note that sounds at `time`. If no note sounds at
+/// `time`, returns `None`.
+///
+/// `notes` must be sorted by start, and each note must end before the next
+/// one starts. [`melody_with`] makes notes like that. The function runs in
+/// O(log n).
+fn lyric_note(notes: &[SungNote], time: f64) -> Option<usize> {
+    let distance = |i: usize| (notes[i].start - time).abs();
+    let after = notes.partition_point(|n| n.start < time);
+    let nearest = match (after.checked_sub(1), after < notes.len()) {
+        (Some(before), true) if distance(after) < distance(before) => after,
+        (Some(before), _) => before,
+        (None, true) => after,
+        (None, false) => return None,
+    };
+    if distance(nearest) <= 0.06 {
+        return Some(nearest);
+    }
+
+    let sounding = notes.partition_point(|n| n.start <= time).checked_sub(1)?;
+    let n = &notes[sounding];
+
+    (time < n.start + n.duration).then_some(sounding)
 }
 
 /// Sing a lyrics text line by line, one line per phrase of `notes`.
@@ -265,11 +276,6 @@ fn is_melisma(s: Option<&str>) -> bool {
             t.is_empty() || matches!(t, "-" | "_" | "+" | "~")
         }
     }
-}
-
-/// Returns `true` if `p` is a vowel or a diphthong.
-fn is_vowel(p: Phoneme) -> bool {
-    matches!(p.manner(), Manner::Vowel | Manner::Diphthong)
 }
 
 /// A sung syllable: consonants before the vowel, the vowel(s), consonants
@@ -838,6 +844,55 @@ mod tests {
     use crate::speech::Speaker;
     use crate::{Preset, Trombone};
     use alloc::vec;
+
+    /// The linear scan that [`lyric_note`] replaces. The tests compare the
+    /// two.
+    fn lyric_note_by_scan(notes: &[SungNote], time: f64) -> Option<usize> {
+        let nearest = notes
+            .iter()
+            .enumerate()
+            .min_by(|a, b| {
+                (a.1.start - time)
+                    .abs()
+                    .total_cmp(&(b.1.start - time).abs())
+            })
+            .map(|(i, _)| i)?;
+        if (notes[nearest].start - time).abs() <= 0.06 {
+            return Some(nearest);
+        }
+
+        notes
+            .iter()
+            .rposition(|n| n.start <= time && time < n.start + n.duration)
+    }
+
+    #[test]
+    fn lyric_note_matches_the_linear_scan() {
+        let layouts = [
+            vec![],
+            vec![note(1.0, 0.5, 60.0, "")],
+            vec![
+                note(0.0, 0.5, 60.0, ""),
+                note(0.5, 0.25, 62.0, ""),
+                note(1.0, 0.0, 64.0, ""),
+                note(1.1, 0.02, 65.0, ""),
+                note(2.0, 1.0, 67.0, ""),
+            ],
+            (0..50)
+                .map(|k| note(f64::from(k) * 0.07, 0.05, 60.0, ""))
+                .collect(),
+        ];
+        for notes in &layouts {
+            for k in -20..400 {
+                let time = f64::from(k) * 0.01;
+                assert_eq!(
+                    lyric_note(notes, time),
+                    lyric_note_by_scan(notes, time),
+                    "{time}"
+                );
+            }
+        }
+    }
 
     /// A note with the syllable `syl`. An empty `syl` gives no syllable.
     fn note(start: f64, duration: f64, key: f32, syl: &str) -> SungNote {

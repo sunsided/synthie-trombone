@@ -1,7 +1,7 @@
 //! Methods that speak typed text and report the progress of the speaker.
 
 use super::Engine;
-use synthie_trombone::speech::{Speaker, Utterance};
+use synthie_trombone::speech::Utterance;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -16,10 +16,9 @@ impl Engine {
             .iter()
             .map(|s| s.phoneme.symbol())
             .collect();
-        self.durations = utterance.segments().iter().map(|s| s.duration).collect();
-        Speaker::prepare(&mut self.voice);
-        self.speaker.speak(utterance);
-        self.was_speaking = true;
+        // The worklet has no other thread, so the old utterance is freed here.
+        drop(self.performer.speak(utterance));
+
         self.symbols.len()
     }
 
@@ -29,27 +28,20 @@ impl Engine {
         self.symbols.iter().map(|s| (*s).to_string()).collect()
     }
 
-    /// Segment durations of the last utterance, in seconds.
-    #[must_use]
-    pub fn durations(&self) -> Vec<f32> {
-        self.durations.clone()
-    }
-
     /// Index of the segment being spoken, or `-1`.
     #[wasm_bindgen(js_name = speakingIndex)]
     #[must_use]
     pub fn speaking_index(&self) -> i32 {
         // An utterance never has 2^31 segments, so the saturation never occurs.
-        self.speaker
+        self.performer
+            .speaker()
             .current()
             .map_or(-1, |(i, _)| i32::try_from(i).unwrap_or(i32::MAX))
     }
 
-    /// Stop speaking.
+    /// Stop speaking and give the voice back to the instrument.
     #[wasm_bindgen(js_name = stopSpeaking)]
     pub fn stop_speaking(&mut self) {
-        if self.speaker.is_speaking() {
-            self.speaker.stop(&mut self.voice);
-        }
+        drop(self.performer.stop_speaking());
     }
 }
