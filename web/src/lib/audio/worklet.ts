@@ -71,19 +71,12 @@ class TromboneProcessor extends AudioWorkletProcessor {
 				case 'setting':
 					switch (msg.key) {
 						case 'tractLength': e.setTractLength(msg.value); break;
-						case 'jitter': e.setJitter(msg.value); break;
-						case 'nasality': e.setNasality(msg.value); break;
 						case 'rate': e.setRate(msg.value); break;
-						case 'expressiveness': e.setExpressiveness(msg.value); break;
 					}
 					break;
 				case 'speak':
 					e.speak(msg.text, msg.pitch);
-					this.post({
-						type: 'utterance',
-						symbols: e.symbols(),
-						durations: Array.from(e.durations())
-					});
+					this.post({ type: 'utterance', symbols: e.symbols() });
 					break;
 				case 'midi': e.midi(msg.data); break;
 				case 'stop': e.stopSpeaking(); e.noteOff(); break;
