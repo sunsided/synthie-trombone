@@ -68,6 +68,7 @@ fn tui() -> Result<()> {
     let midi = midi::connect(&link.cmd);
 
     enable_raw_mode()?;
+    let _restore = RestoreOnDrop;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
     // Key releases (kitty protocol) let notes stop when keys come up.
@@ -96,9 +97,21 @@ fn tui() -> Result<()> {
     if release {
         let _ = execute!(terminal.backend_mut(), PopKeyboardEnhancementFlags);
     }
-    restore()?;
+
     terminal.show_cursor()?;
     result
+}
+
+/// Calls [`restore`] when it goes out of scope.
+///
+/// [`tui`] makes one directly after it enables raw mode. Thus every return
+/// from [`tui`], also an early return on an error, restores the terminal.
+struct RestoreOnDrop;
+
+impl Drop for RestoreOnDrop {
+    fn drop(&mut self) {
+        let _ = restore();
+    }
 }
 
 /// Runs the event loop: one frame about every 16 ms. Returns when [`app::App::key`] asks to quit.
