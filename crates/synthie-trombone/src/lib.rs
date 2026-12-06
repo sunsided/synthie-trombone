@@ -27,6 +27,8 @@
 //!   sentences into buffers for any audio engine, or stream them.
 //! - **Text-to-speech** (`alloc` feature): [`speech`] turns English text into
 //!   a timed articulation track with simple prosody, and plays it.
+//! - **MIDI controllers** (`midi` feature): `midi::MidiPlayer` plays a
+//!   voice live from keys, pads, knobs, pedal and pitch bend.
 //! - **`no_std`:** disable `std` and enable `libm`.
 //!
 //! For games and other one-shot uses:

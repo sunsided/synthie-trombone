@@ -5,10 +5,19 @@
 //! (tempo changes in any track), handles running status, and collects lyric
 //! meta events (`FF 05`) as well as text events (`FF 01`), which karaoke
 //! (`.kar`) files use for their lyrics.
+//!
+//! With the `midi` feature, `MidiPlayer` plays a [`Trombone`](crate::Trombone)
+//! live from a MIDI controller.
 
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
+
+#[cfg(feature = "midi")]
+mod player;
+
+#[cfg(feature = "midi")]
+pub use player::{MidiPlayer, PADS};
 
 /// A note with absolute timing.
 #[derive(Clone, Debug, PartialEq)]
