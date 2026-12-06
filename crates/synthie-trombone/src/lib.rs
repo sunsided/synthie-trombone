@@ -97,8 +97,9 @@ mod talker;
 mod tract;
 mod voice;
 
-/// LPC formant estimation, shared with the examples.
-#[cfg(test)]
+/// LPC formant estimation, shared with the examples. It needs `std` for
+/// `Vec` and the `f64` math functions.
+#[cfg(all(test, feature = "std"))]
 #[path = "../examples/support/lpc.rs"]
 mod lpc;
 

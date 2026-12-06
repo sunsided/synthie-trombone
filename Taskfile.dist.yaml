@@ -69,6 +69,7 @@ tasks:
       - cargo clippy --workspace --all-targets --all-features -- -D warnings
       - cargo clippy -p synthie-trombone --no-default-features --features libm -- -D warnings
       - cargo clippy -p synthie-trombone --no-default-features --features libm,alloc,serde -- -D warnings
+      - task: test:no-std
       - cargo clippy -p synthie-trombone -p synthie-trombone-wasm --target wasm32-unknown-unknown --all-features -- -D warnings
 
   lint:fix:
@@ -267,6 +268,11 @@ tasks:
       - cmd: cargo test --workspace --all-targets --all-features {{.CLI_ARGS}}
         if: '[ "{{.NEXTEST}}" = "no" ]'
       - task: test:doc
+
+  test:no-std:
+    desc: Run the library unit tests on libm instead of std (CI runs this in the clippy job)
+    cmds:
+      - cargo test -p synthie-trombone --no-default-features --features libm,alloc,midi --lib
 
   test:doc:
     desc: Run doctests (nextest does not run them)
