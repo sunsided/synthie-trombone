@@ -161,7 +161,7 @@ impl Tract {
         // Nasal cavity shape. Its reflections are computed once, with the
         // velum open, as in the original.
         #[allow(clippy::cast_precision_loss)]
-        for i in 0..NOSE_LEN {
+        for (i, nose) in t.nose_diameter.iter_mut().enumerate() {
             let d = 2.0 * i as f32 / NOSE_LEN as f32;
             let dia = if i == 0 {
                 VELUM_OPEN
@@ -170,7 +170,7 @@ impl Tract {
             } else {
                 0.5 + 1.5 * (2.0 - d)
             };
-            t.nose_diameter[i] = dia.min(1.9);
+            *nose = dia.min(1.9);
         }
         t.calculate_nose_reflections();
         t.nose_diameter[0] = VELUM_CLOSED;
