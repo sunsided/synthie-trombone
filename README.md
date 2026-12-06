@@ -3,7 +3,7 @@
 [![crates.io](https://img.shields.io/crates/v/synthie-trombone-cli.svg)](https://crates.io/crates/synthie-trombone-cli)
 [![CI](https://github.com/sunsided/synthie-trombone/actions/workflows/ci.yml/badge.svg)](https://github.com/sunsided/synthie-trombone/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/sunsided/synthie-trombone/graph/badge.svg)](https://codecov.io/gh/sunsided/synthie-trombone)
-[![License](https://img.shields.io/badge/license-EUPL--1.2-blue)](https://github.com/sunsided/synthie-trombone#license)
+[![License](https://img.shields.io/badge/license-EUPL--1.2%20OR%20MIT%20OR%20Apache--2.0-blue)](https://github.com/sunsided/synthie-trombone#license)
 [![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-success.svg)](https://github.com/rust-secure-code/safety-dance/)
 
 This is [Pink Trombone](https://dood.al/pinktrombone/), Neil Thapen's
@@ -205,14 +205,15 @@ release.
 
 ## License
 
-EUPL-1.2 (`LICENSE`), like synthie and game-toolkit. Derived from Pink
+Choose any one of EUPL-1.2 (`LICENSE-EUPL-1.2`), MIT (`LICENSE-MIT`) or
+Apache-2.0 (`LICENSE-Apache-2.0`), like synthie. Derived from Pink
 Trombone, © 2017 Neil Thapen, used under the MIT licence; its notice is in
-`NOTICE-pink-trombone`.
+`NOTICE-pink-trombone` and applies to those parts in any case.
 
 The examples (`crates/synthie-trombone/examples/`) are public domain
 (CC0-1.0), so you can copy them into anything. `REUSE.toml` records the
 license of every file; the texts are in `LICENSES/`.
 
 Unless you explicitly state otherwise, any contribution intentionally
-submitted for inclusion in this work by you shall be licensed as above,
+submitted for inclusion in this work by you shall be triple licensed as above,
 without any additional terms or conditions.

@@ -101,5 +101,5 @@ protected `crates-io` environment.
 
 ## License
 
-If you contribute, you agree that your contributions are licensed under EUPL-1.2, the
-same terms as the project. See the License section of the README.
+If you contribute, you agree that your contributions are licensed under
+EUPL-1.2 OR MIT OR Apache-2.0, the same terms as the project. See the License section of the README.
