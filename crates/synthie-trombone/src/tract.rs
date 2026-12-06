@@ -2,7 +2,7 @@
 //! branch, plus the articulation model that shapes it (tongue, constrictions,
 //! velum).
 //!
-//! The waveguide runs at twice [`INTERNAL_RATE`](crate::INTERNAL_RATE).
+//! The waveguide runs at twice [`INTERNAL_RATE`].
 //! Everything here is fixed-size: no allocation, ever.
 
 use crate::INTERNAL_RATE;

@@ -1,6 +1,6 @@
 //! Glottal source: Liljencrants–Fant (LF) pulse train plus aspiration noise.
 //!
-//! Runs at [`INTERNAL_RATE`](crate::INTERNAL_RATE). Parameters change once
+//! Runs at [`INTERNAL_RATE`]. Parameters change once
 //! per block and are interpolated per pulse, as in the original.
 
 use crate::INTERNAL_RATE;

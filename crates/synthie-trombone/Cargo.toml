@@ -14,6 +14,10 @@ rust-version         = "1.88"
 keywords             = ["synthesizer", "speech", "vocal-tract", "waveguide", "audio"]
 categories           = ["multimedia::audio", "simulation", "no-std"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--html-in-header", "docs/mermaid.html"]
+
 [features]
 default = ["std"]
 ## Native `std` float math. Without it, enable `libm` for a `no_std` build.
